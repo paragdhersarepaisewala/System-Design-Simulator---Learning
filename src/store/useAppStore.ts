@@ -244,11 +244,24 @@ export const useAppStore = create<AppState>()(
         const currentState = get();
         const savedLab = !resetToStarter ? currentState.labGraphs[challengeId] : undefined;
         const hasSavedLab = Boolean(savedLab && savedLab.nodes.length > 0);
+
+        // Carry forward from Lab N-1 if user has built a graph there and Lab N is fresh (or being reset)
+        const prevMod =
+          mod.id > 1 ? CURRICULUM_MODULES.find((m) => m.id === mod.id - 1) : undefined;
+        const prevSaved = prevMod
+          ? currentState.labGraphs[prevMod.challenge.id]
+          : undefined;
+        const hasPrevLab = Boolean(prevSaved && prevSaved.nodes.length > 0);
+
         const targetNodes = hasSavedLab
           ? cloneNodes(savedLab!.nodes)
+          : hasPrevLab
+          ? cloneNodes(prevSaved!.nodes)
           : cloneNodes(mod.challenge.starterNodes);
         const targetEdges = hasSavedLab
           ? cloneEdges(savedLab!.edges)
+          : hasPrevLab
+          ? cloneEdges(prevSaved!.edges)
           : cloneEdges(mod.challenge.starterEdges);
         const initialScenario: ScenarioId = mod.challenge.requiredScenarios[0] ?? 'normal';
         const simResult = runSimulation(

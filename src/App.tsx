@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Circle,
   ClipboardList,
   Compass,
   Database,
@@ -34,6 +35,7 @@ import { SCENARIOS } from './engine/scenarios';
 import { runSimulation } from './engine/simulator';
 import { useAppStore } from './store/useAppStore';
 import { loadProgressFromLocalDb, saveProgressToLocalDb } from './utils/localDb';
+import { evaluateLabTask } from './utils/labTasks';
 import { getPageTitle, parsePath, stateToPath } from './utils/router';
 import type { ArchEdge, ArchNode, ComponentType, NodeConfig, ScenarioId } from './types/system';
 
@@ -54,6 +56,7 @@ function ChallengeWorkspace() {
 
   const [revealedHintCount, setRevealedHintCount] = useState(0);
   const [showBriefPopover, setShowBriefPopover] = useState(false);
+  const [showTodoCard, setShowTodoCard] = useState(true);
   const [suiteSummary, setSuiteSummary] = useState<Record<string, boolean> | null>(null);
   const [bannerDismissed, setBannerDismissed] = useState(false);
 
@@ -75,6 +78,7 @@ function ChallengeWorkspace() {
     setRevealedHintCount(0);
     setSuiteSummary(null);
     setBannerDismissed(false);
+    setShowTodoCard(true);
   }, [challenge.id]);
 
   const isCompleted = completedChallengeIds.includes(challenge.id);
@@ -82,6 +86,17 @@ function ChallengeWorkspace() {
   const allScenariosPassed = challenge.requiredScenarios.every((scId) =>
     suiteSummary !== null ? suiteSummary[scId] : passedList.includes(scId)
   );
+
+  const labTasks = challenge.tasks ?? [];
+  const taskResults = useMemo(
+    () =>
+      labTasks.map((t) => ({
+        task: t,
+        done: evaluateLabTask(t, nodes, edges, allScenariosPassed || isCompleted),
+      })),
+    [labTasks, nodes, edges, allScenariosPassed, isCompleted]
+  );
+  const doneTaskCount = taskResults.filter((r) => r.done).length;
 
   const handleGoNext = () => {
     if (nextModule && nextModule.lessons[0]) {
@@ -247,6 +262,18 @@ function ChallengeWorkspace() {
             {showBriefPopover ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
           </button>
 
+          {labTasks.length > 0 && (
+            <button
+              type="button"
+              className={`btn btn-sm ${showTodoCard ? 'btn-primary' : 'btn-secondary'}`}
+              onClick={() => setShowTodoCard((v) => !v)}
+              title="Toggle Lab To-Do Checklist"
+            >
+              <CheckCircle2 size={13} />
+              To-Do ({doneTaskCount}/{labTasks.length})
+            </button>
+          )}
+
           <button
             type="button"
             className="btn btn-ghost btn-sm"
@@ -259,6 +286,71 @@ function ChallengeWorkspace() {
           </button>
         </div>
       </div>
+
+      {/* Floating Live Lab To-Do Checklist Card */}
+      {showTodoCard && labTasks.length > 0 && (
+        <div
+          className="card-elevated"
+          style={{
+            position: 'absolute',
+            top: 52,
+            left: 240,
+            zIndex: 30,
+            width: 280,
+            padding: '10px 12px',
+            boxShadow: 'var(--shadow-lg)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 8,
+            background: 'rgba(17, 24, 39, 0.94)',
+            backdropFilter: 'blur(6px)',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+            <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--accent-cyan)' }}>
+              Lab To-Do ({doneTaskCount}/{labTasks.length})
+            </span>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() => setShowTodoCard(false)}
+              aria-label="Minimize To-Do"
+              style={{ padding: 2 }}
+            >
+              <X size={13} />
+            </button>
+          </div>
+          {challenge.moduleId > 1 && (
+            <div style={{ fontSize: 11, color: 'var(--text-muted)', lineHeight: 1.35 }}>
+              Carrying forward your Lab {challenge.moduleId - 1} system — place &amp; wire the new pieces below:
+            </div>
+          )}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+            {taskResults.map(({ task, done }) => (
+              <div
+                key={task.id}
+                style={{
+                  display: 'flex',
+                  alignItems: 'flex-start',
+                  gap: 7,
+                  fontSize: 11.5,
+                  lineHeight: 1.35,
+                  color: done ? 'var(--text-muted)' : 'var(--text-primary)',
+                }}
+              >
+                {done ? (
+                  <CheckCircle2 size={14} style={{ color: 'var(--accent-emerald)', flexShrink: 0, marginTop: 1 }} />
+                ) : (
+                  <Circle size={14} style={{ color: 'var(--text-dim)', flexShrink: 0, marginTop: 1 }} />
+                )}
+                <span style={{ textDecoration: done ? 'line-through' : 'none' }}>
+                  {task.label}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Floating Lab Complete Banner */}
       {isCompleted && !bannerDismissed && (

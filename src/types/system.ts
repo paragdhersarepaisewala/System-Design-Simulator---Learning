@@ -338,6 +338,22 @@ export interface Lesson {
   quizzes: DecisionQuiz[];
 }
 
+export interface LabTaskCheck {
+  type: 'has-component' | 'has-edge-between' | 'config-check' | 'all-scenarios-passed';
+  componentType?: ComponentType;
+  fromType?: ComponentType;
+  toType?: ComponentType;
+  configKey?: keyof NodeConfig;
+  expectedValue?: string | number | boolean;
+  minNumber?: number;
+}
+
+export interface LabTask {
+  id: string;
+  label: string;
+  check: LabTaskCheck;
+}
+
 export interface ChallengeSpec {
   id: string;
   moduleId: number;
@@ -353,6 +369,7 @@ export interface ChallengeSpec {
   recommendedComponents: ComponentType[];
   starterProblem?: string;
   stepByStepGuide?: string[];
+  tasks?: LabTask[];
 }
 
 export interface CurriculumModule {
