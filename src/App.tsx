@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -33,6 +33,7 @@ import { CURRICULUM_MODULES } from './data/curriculum';
 import { SCENARIOS } from './engine/scenarios';
 import { runSimulation } from './engine/simulator';
 import { useAppStore } from './store/useAppStore';
+import { getPageTitle, parsePath, stateToPath } from './utils/router';
 import type { ArchEdge, ArchNode, ComponentType, NodeConfig, ScenarioId } from './types/system';
 
 function ChallengeWorkspace() {
@@ -877,7 +878,91 @@ function SandboxWorkspace() {
 
 export default function App() {
   const activeView = useAppStore((s) => s.activeView);
+  const activeLessonId = useAppStore((s) => s.activeLessonId);
+  const activeChallengeId = useAppStore((s) => s.activeChallengeId);
   const [glossaryOpen, setGlossaryOpen] = useState(false);
+
+  const isPopStateRef = useRef(false);
+  const hasMountedRef = useRef(false);
+
+  // Sync URL -> Store on initial load & browser Back/Forward
+  useEffect(() => {
+    const applyRouteFromUrl = (fromPopState: boolean) => {
+      const candidate =
+        window.location.pathname && window.location.pathname !== '/'
+          ? window.location.pathname
+          : window.location.hash;
+      const route = parsePath(candidate);
+      const store = useAppStore.getState();
+
+      if (!route) {
+        const initialPath = stateToPath({
+          activeView: store.activeView,
+          activeLessonId: store.activeLessonId,
+          activeChallengeId: store.activeChallengeId,
+        });
+        window.history.replaceState(null, '', initialPath);
+        document.title = getPageTitle({
+          activeView: store.activeView,
+          activeLessonId: store.activeLessonId,
+          activeChallengeId: store.activeChallengeId,
+        });
+        return;
+      }
+
+      if (fromPopState) {
+        isPopStateRef.current = true;
+      }
+
+      if (route.activeView === 'challenge' && route.activeChallengeId) {
+        if (store.activeChallengeId === route.activeChallengeId && store.nodes.length > 0) {
+          useAppStore.setState({
+            activeView: 'challenge',
+            activeModuleId: route.activeModuleId ?? store.activeModuleId,
+          });
+        } else {
+          store.launchChallenge(route.activeChallengeId);
+        }
+      } else if (route.activeView === 'academy' && route.activeLessonId) {
+        store.openLesson(route.activeModuleId ?? 1, route.activeLessonId);
+      } else if (route.activeView === 'academy') {
+        useAppStore.setState({ activeView: 'academy', activeLessonId: '' });
+      } else {
+        store.setActiveView(route.activeView);
+      }
+
+      document.title = getPageTitle({
+        activeView: route.activeView,
+        activeLessonId: route.activeLessonId,
+        activeChallengeId: route.activeChallengeId,
+      });
+    };
+
+    applyRouteFromUrl(false);
+    hasMountedRef.current = true;
+
+    const handlePopState = () => {
+      applyRouteFromUrl(true);
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
+
+  // Sync Store -> URL when user navigates inside the app
+  useEffect(() => {
+    if (!hasMountedRef.current) return;
+    const targetPath = stateToPath({ activeView, activeLessonId, activeChallengeId });
+    document.title = getPageTitle({ activeView, activeLessonId, activeChallengeId });
+
+    if (isPopStateRef.current) {
+      isPopStateRef.current = false;
+      return;
+    }
+
+    if (window.location.pathname !== targetPath) {
+      window.history.pushState(null, '', targetPath);
+    }
+  }, [activeView, activeLessonId, activeChallengeId]);
 
   useEffect(() => {
     const handleOpenGlossary = () => setGlossaryOpen(true);
