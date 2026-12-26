@@ -750,6 +750,138 @@ export function analyzeConsequencesAndCounterfactuals(
     });
   }
 
+  // 17.5 Topological Placement Checks ("Put it in front of what it protects")
+  const outEdgesBySource = new Map<string, string[]>();
+  for (const e of edges) {
+    const arr = outEdgesBySource.get(e.source) ?? [];
+    arr.push(e.target);
+    outEdgesBySource.set(e.source, arr);
+  }
+  const canReach = (startId: string, targetIds: Set<string>): boolean => {
+    const visited = new Set<string>();
+    const queue = [startId];
+    while (queue.length > 0) {
+      const curr = queue.shift()!;
+      for (const next of outEdgesBySource.get(curr) ?? []) {
+        if (targetIds.has(next)) return true;
+        if (!visited.has(next)) {
+          visited.add(next);
+          queue.push(next);
+        }
+      }
+    }
+    return false;
+  };
+
+  const appServerIdSet = new Set(appServers.map((n) => n.id));
+  const dbIdSet = new Set([...sqlNodes, ...nosqlNodes, ...shardedNodes].map((n) => n.id));
+
+  // A: Rate Limiter placed behind App Server instead of in front
+  const rateLimitersBehindApp = rateLimiters.filter((rl) =>
+    appServers.some((app) => canReach(app.id, new Set([rl.id])))
+  );
+  if (rateLimitersBehindApp.length > 0) {
+    candidates.push({
+      finding: {
+        id: 'misplaced-rate-limiter-behind-app',
+        severity: 'warning',
+        category: 'reliability',
+        title: 'Rate Limiter is placed behind your App Server',
+        whatYouChose:
+          'Your Rate Limiter sits after the App Server instead of in front of it. You still checked requests eventually, but sacrificed your App Server CPU first.',
+        consequenceNow:
+          'Spam bots and flood traffic hit and waste your App Server before the Rate Limiter ever sees them.',
+        futureCarryForwardRisk:
+          'Under a real bot flood, your App Servers will saturate and crash even though you paid for a Rate Limiter. Place Rate Limiters in front of App Servers (near Users).',
+        affectedNodeIds: rateLimitersBehindApp.map((r) => r.id),
+      },
+    });
+  }
+
+  // B: CDN placed behind App Server instead of in front
+  const cdnsBehindApp = cdns.filter((cdn) =>
+    appServers.some((app) => canReach(app.id, new Set([cdn.id])))
+  );
+  if (cdnsBehindApp.length > 0) {
+    candidates.push({
+      finding: {
+        id: 'misplaced-cdn-behind-app',
+        severity: 'warning',
+        category: 'performance',
+        title: 'CDN is placed behind your App Server',
+        whatYouChose:
+          'Your CDN sits downstream of your App Server instead of at the front edge.',
+        consequenceNow:
+          'Image and static requests still travel all the way to your App Server first instead of being served from local edge cities.',
+        futureCarryForwardRisk:
+          'During traffic surges, static files will still overwhelm your App Servers. Place the CDN in front of your Load Balancer / App Servers.',
+        affectedNodeIds: cdnsBehindApp.map((c) => c.id),
+      },
+    });
+  }
+
+  // C: Load Balancer with nothing wired behind it
+  const deadEndLbs = loadBalancers.filter((lb) => (outEdgesBySource.get(lb.id)?.length ?? 0) === 0);
+  if (deadEndLbs.length > 0) {
+    candidates.push({
+      finding: {
+        id: 'misplaced-lb-dead-end',
+        severity: 'critical',
+        category: 'reliability',
+        title: 'Load Balancer has no servers connected behind it',
+        whatYouChose:
+          'You placed a Load Balancer on the canvas without wiring it to any App Servers, Microservices, or Read Replicas.',
+        consequenceNow:
+          'Traffic reaches the Load Balancer and stops because it has nowhere to forward requests.',
+        futureCarryForwardRisk:
+          'Remember the rule: a Load Balancer always sits IN FRONT OF a group of servers (App Servers, Microservices, or Read Replicas).',
+        affectedNodeIds: deadEndLbs.map((l) => l.id),
+      },
+    });
+  }
+
+  // D: Redis Cache placed in front of App Server instead of behind App Server
+  const redisBeforeApp = redisNodes.filter((r) => canReach(r.id, appServerIdSet));
+  if (redisBeforeApp.length > 0) {
+    candidates.push({
+      finding: {
+        id: 'misplaced-cache-before-app',
+        severity: 'warning',
+        category: 'performance',
+        title: 'Redis Cache is wired in front of your App Server',
+        whatYouChose:
+          'You wired Users/Load Balancer directly into Redis Cache before reaching your App Server.',
+        consequenceNow:
+          'Redis is a data store for your backend code—it cannot run login checks or business logic on its own.',
+        futureCarryForwardRisk:
+          'Place Redis Cache behind your App Server (between App Server and Database) so your code checks Redis first and falls back to the DB on a miss.',
+        affectedNodeIds: redisBeforeApp.map((r) => r.id),
+      },
+    });
+  }
+
+  // E: Client wired directly to a Database without an App Server
+  const clientsDirectToDb = clients.filter((c) =>
+    (outEdgesBySource.get(c.id) ?? []).some((targetId) => dbIdSet.has(targetId))
+  );
+  if (clientsDirectToDb.length > 0) {
+    candidates.push({
+      finding: {
+        id: 'misplaced-client-direct-to-db',
+        severity: 'critical',
+        category: 'reliability',
+        title: 'Users are connected directly to your Database',
+        whatYouChose:
+          'You wired Client / Users straight into a Database without an App Server in between.',
+        consequenceNow:
+          'Exposing a Database directly to user phones means anyone could read or wipe every table, with no code enforcing passwords or permissions.',
+        futureCarryForwardRisk:
+          'Always put an App Server in front of your Database so backend code validates every request.',
+        affectedNodeIds: clientsDirectToDb.map((c) => c.id),
+      },
+    });
+  }
+
   // 18. Positive Strength Findings
   if (redisNodes.some((r) => r.data.config.stampedeProtection)) {
     candidates.push({

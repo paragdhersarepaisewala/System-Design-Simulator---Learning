@@ -2,6 +2,7 @@ import {
   Activity,
   AlertTriangle,
   CheckCircle2,
+  MapPin,
   Sparkles,
   Trash2,
   Unlink,
@@ -202,6 +203,25 @@ export function NodeInspector({ maxModule }: { maxModule?: number }) {
                 <span>
                   <strong style={{ color: 'var(--accent-amber)' }}>What You Sacrifice: </strong>
                   {def.whatYouSacrifice}
+                </span>
+              </div>
+            )}
+
+            {def?.whereItGoes && (
+              <div
+                style={{
+                  fontSize: 11.5,
+                  color: 'var(--text-secondary)',
+                  lineHeight: 1.45,
+                  display: 'flex',
+                  alignItems: 'flex-start',
+                  gap: 6,
+                }}
+              >
+                <MapPin size={12} style={{ color: 'var(--accent-cyan)', flexShrink: 0, marginTop: 2 }} />
+                <span>
+                  <strong style={{ color: 'var(--accent-cyan)' }}>Where it goes: </strong>
+                  {def.whereItGoes}
                 </span>
               </div>
             )}

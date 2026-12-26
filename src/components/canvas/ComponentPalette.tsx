@@ -350,6 +350,15 @@ export function ComponentPalette({
                     <span className="arch-chip">${def.baseMonthlyCost}/mo</span>
                   </div>
 
+                  {def.whereItGoes && (
+                    <div>
+                      <span style={{ color: 'var(--accent-cyan)', fontWeight: 600 }}>
+                        Where it goes:{' '}
+                      </span>
+                      <span style={{ color: 'var(--text-secondary)' }}>{def.whereItGoes}</span>
+                    </div>
+                  )}
+
                   <div>
                     <span style={{ color: 'var(--accent-emerald)', fontWeight: 600 }}>
                       When to use:{' '}

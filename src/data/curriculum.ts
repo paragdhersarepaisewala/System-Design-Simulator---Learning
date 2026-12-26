@@ -105,6 +105,20 @@ export const CURRICULUM_MODULES: CurriculumModule[] = [
               text: 'Imagine a coffee shop where the barista remembers your loyalty points in their head instead of writing them in a notebook. As soon as their shift ends, your free coffee points are gone!',
             },
           },
+          {
+            heading: 'Where Does Every Box Go? (Left-to-Right Flow)',
+            body: 'Whenever you feel unsure where to drop a new box on the canvas, read your diagram from left to right in 3 simple zones: Before Server → App Server → Behind Server.',
+            bullets: [
+              'Zone 1 — Before Server (The Front Door): Tools that greet users, block bots, cache static files, or split traffic before it hits your code (Users, DNS, CDN, Rate Limiter, Load Balancer, API Gateway).',
+              'Zone 2 — App Server (The Brain): Your Application Servers (and WebSocket Gateways) running your business logic in the middle.',
+              'Zone 3 — Behind Server (Memory & Storage): Caches, Databases, Queues, and Workers that store data or finish slow work after your App Server asks for help.',
+            ],
+            callout: {
+              type: 'tip',
+              title: 'The Single Universal Rule',
+              text: 'Put a node IN FRONT OF what it protects, speeds up, or splits traffic for. For example: a Rate Limiter goes in front of your App Server to block bots early; a Redis Cache goes in front of your Database (behind your App Server) to catch repeat reads.',
+            },
+          },
         ],
         quizzes: [
           {
@@ -469,6 +483,11 @@ export const CURRICULUM_MODULES: CurriculumModule[] = [
             analogy: {
               title: 'The Restaurant Host',
               text: 'When you walk into a busy restaurant, you don’t wander into the kitchen picking a random chef. A host greets you at the door and seats you at a section where the server isn’t overwhelmed.',
+            },
+            callout: {
+              type: 'tip',
+              title: 'Not Just at the Front Door: Where Else Can a Load Balancer Go?',
+              text: 'An External Load Balancer sits in front of your App Servers to greet incoming user traffic. Later, as your system grows, you can also place an Internal Load Balancer between your App Servers and a group of Microservices—or in front of multiple Read Replicas—to spread internal requests evenly.',
             },
           },
           {

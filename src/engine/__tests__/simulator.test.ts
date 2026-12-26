@@ -463,4 +463,52 @@ describe('Consequences & Counterfactuals engine', () => {
     expect(stampedeCf!.impactDelta.availabilityDelta).toBeGreaterThanOrEqual(0);
     expect(stampedeCf!.impactDelta.p99DeltaMs).toBeLessThanOrEqual(0);
   });
+
+  it('detects misplaced components and clears warnings when placed properly', () => {
+    const miswiredRes = runSimulation(
+      [
+        makeNode('client', 'client'),
+        makeNode('app', 'app-server'),
+        makeNode('rl', 'rate-limiter'),
+        makeNode('lb', 'load-balancer'),
+        makeNode('db', 'sql-db'),
+      ],
+      [
+        makeEdge('client', 'app'),
+        makeEdge('app', 'rl'),
+        makeEdge('rl', 'db'),
+        makeEdge('client', 'db'),
+        makeEdge('client', 'lb'),
+      ],
+      baseProfile,
+      'normal'
+    );
+
+    const ids = miswiredRes.consequences.map((c) => c.id);
+    expect(ids).toContain('misplaced-rate-limiter-behind-app');
+    expect(ids).toContain('misplaced-client-direct-to-db');
+    expect(ids).toContain('misplaced-lb-dead-end');
+
+    const cleanRes = runSimulation(
+      [
+        makeNode('client', 'client'),
+        makeNode('rl', 'rate-limiter'),
+        makeNode('lb', 'load-balancer'),
+        makeNode('app', 'app-server'),
+        makeNode('db', 'sql-db'),
+      ],
+      [
+        makeEdge('client', 'rl'),
+        makeEdge('rl', 'lb'),
+        makeEdge('lb', 'app'),
+        makeEdge('app', 'db'),
+      ],
+      baseProfile,
+      'normal'
+    );
+    const cleanIds = cleanRes.consequences.map((c) => c.id);
+    expect(cleanIds).not.toContain('misplaced-rate-limiter-behind-app');
+    expect(cleanIds).not.toContain('misplaced-client-direct-to-db');
+    expect(cleanIds).not.toContain('misplaced-lb-dead-end');
+  });
 });

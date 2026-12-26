@@ -108,6 +108,8 @@ export interface ComponentDefinition {
   whatYouGain?: string;
   whatYouSacrifice?: string;
   skillLevel?: 'basics' | 'growing' | 'scale';
+  flowZone?: 'before-server' | 'app-server' | 'behind-server' | 'flexible';
+  whereItGoes?: string;
   unlockModule: number;
   baseCapacityRps: number;
   baseLatencyMs: number;
