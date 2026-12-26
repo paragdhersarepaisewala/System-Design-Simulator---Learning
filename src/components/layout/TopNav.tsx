@@ -3,15 +3,20 @@ import {
   BookMarked,
   BookOpen,
   Calculator,
+  Check,
   Compass,
+  Database,
   Download,
   FlaskConical,
   GitBranch,
   Layers,
+  Save,
   Sparkles,
+  Trash2,
   Upload,
 } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
+import { resetProgressInLocalDb, saveProgressToLocalDb } from '../../utils/localDb';
 import type { AppView } from '../../types/system';
 
 interface NavTabItem {
@@ -70,9 +75,40 @@ export const TopNav: React.FC<TopNavProps> = ({ onOpenGlossary }) => {
   const activeView = useAppStore((s) => s.activeView);
   const setActiveView = useAppStore((s) => s.setActiveView);
   const xp = useAppStore((s) => s.xp);
+  const completedLessonIds = useAppStore((s) => s.completedLessonIds);
+  const completedChallengeIds = useAppStore((s) => s.completedChallengeIds);
+  const dbSyncStatus = useAppStore((s) => s.dbSyncStatus);
+  const dbEngine = useAppStore((s) => s.dbEngine);
+  const lastSavedAt = useAppStore((s) => s.lastSavedAt);
+  const setDbMeta = useAppStore((s) => s.setDbMeta);
+  const getPersistableSnapshot = useAppStore((s) => s.getPersistableSnapshot);
+  const resetAllProgress = useAppStore((s) => s.resetAllProgress);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [importStatus, setImportStatus] = useState<'idle' | 'ok' | 'err'>('idle');
+  const [dbMenuOpen, setDbMenuOpen] = useState(false);
+  const [confirmReset, setConfirmReset] = useState(false);
+
+  const handleSaveNow = async () => {
+    setDbMeta({ dbSyncStatus: 'saving' });
+    const res = await saveProgressToLocalDb(getPersistableSnapshot());
+    setDbMeta({
+      dbSyncStatus: res.ok ? 'saved' : 'error',
+      dbEngine: res.engine,
+      lastSavedAt: res.updatedAt,
+    });
+  };
+
+  const handleResetAll = async () => {
+    if (!confirmReset) {
+      setConfirmReset(true);
+      return;
+    }
+    await resetProgressInLocalDb();
+    resetAllProgress();
+    setConfirmReset(false);
+    setDbMenuOpen(false);
+  };
 
   const handleExport = () => {
     const s = useAppStore.getState();
@@ -177,8 +213,8 @@ export const TopNav: React.FC<TopNavProps> = ({ onOpenGlossary }) => {
         })}
       </nav>
 
-      {/* Right Controls: Glossary + XP Rank + Export/Import */}
-      <div className="nav-right">
+      {/* Right Controls: Glossary + XP Rank + Local DB Menu */}
+      <div className="nav-right" style={{ position: 'relative' }}>
         <button
           type="button"
           className="btn btn-primary btn-sm"
@@ -199,28 +235,130 @@ export const TopNav: React.FC<TopNavProps> = ({ onOpenGlossary }) => {
         <button
           type="button"
           className="btn btn-secondary btn-sm"
-          onClick={handleExport}
-          title="Export progress & graphs as JSON"
+          onClick={() => {
+            setDbMenuOpen((v) => !v);
+            setConfirmReset(false);
+          }}
+          title="Local database progress & backup controls"
         >
-          <Download size={13} />
-          <span>Export</span>
-        </button>
-
-        <button
-          type="button"
-          className="btn btn-secondary btn-sm"
-          onClick={() => fileInputRef.current?.click()}
-          title="Import workspace JSON"
-        >
-          <Upload size={13} />
+          <Database
+            size={13}
+            style={{
+              color:
+                dbSyncStatus === 'saving'
+                  ? 'var(--accent-amber)'
+                  : dbSyncStatus === 'error'
+                  ? 'var(--accent-crimson)'
+                  : 'var(--accent-emerald)',
+            }}
+          />
           <span>
-            {importStatus === 'ok'
-              ? 'Imported'
-              : importStatus === 'err'
-                ? 'Invalid JSON'
-                : 'Import'}
+            {dbSyncStatus === 'saving'
+              ? 'Saving...'
+              : dbSyncStatus === 'loading'
+              ? 'Loading...'
+              : 'DB Saved'}
           </span>
         </button>
+
+        {dbMenuOpen && (
+          <div
+            className="card-elevated"
+            style={{
+              position: 'absolute',
+              top: 44,
+              right: 0,
+              zIndex: 70,
+              width: 300,
+              boxShadow: 'var(--shadow-lg)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 10,
+              fontSize: 12,
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+              <span style={{ fontWeight: 700, color: 'var(--text-primary)' }}>
+                Local Progress Database
+              </span>
+              <span className="pill pill-emerald" style={{ fontSize: 10 }}>
+                <Check size={10} />
+                {dbEngine === 'sqlite'
+                  ? 'SQLite'
+                  : dbEngine === 'json-file'
+                  ? 'JSON File'
+                  : 'IndexedDB'}
+              </span>
+            </div>
+
+            <div
+              style={{
+                padding: '8px 10px',
+                borderRadius: 'var(--radius-xs)',
+                background: 'var(--bg-panel)',
+                border: '1px solid var(--border-subtle)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 4,
+                color: 'var(--text-secondary)',
+              }}
+            >
+              <div>
+                Lessons: <strong>{completedLessonIds.length}</strong> · Labs:{' '}
+                <strong>{completedChallengeIds.length}</strong> · <strong>{xp} XP</strong>
+              </div>
+              <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                {dbEngine === 'sqlite'
+                  ? 'Stored in data/sysforge.db'
+                  : 'Stored in browser IndexedDB'}
+                {lastSavedAt
+                  ? ` · ${new Date(lastSavedAt).toLocaleTimeString()}`
+                  : ''}
+              </div>
+            </div>
+
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={handleSaveNow}
+            >
+              <Save size={13} />
+              Save Now
+            </button>
+
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={handleExport}
+              >
+                <Download size={12} />
+                Export JSON
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => fileInputRef.current?.click()}
+              >
+                <Upload size={12} />
+                {importStatus === 'ok'
+                  ? 'Imported'
+                  : importStatus === 'err'
+                  ? 'Invalid'
+                  : 'Import JSON'}
+              </button>
+            </div>
+
+            <button
+              type="button"
+              className="btn btn-danger btn-sm"
+              onClick={handleResetAll}
+            >
+              <Trash2 size={12} />
+              {confirmReset ? 'Click Again to Confirm Reset' : 'Reset All Progress'}
+            </button>
+          </div>
+        )}
 
         <input
           ref={fileInputRef}

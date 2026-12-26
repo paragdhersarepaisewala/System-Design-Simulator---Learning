@@ -33,6 +33,7 @@ import { CURRICULUM_MODULES } from './data/curriculum';
 import { SCENARIOS } from './engine/scenarios';
 import { runSimulation } from './engine/simulator';
 import { useAppStore } from './store/useAppStore';
+import { loadProgressFromLocalDb, saveProgressToLocalDb } from './utils/localDb';
 import { getPageTitle, parsePath, stateToPath } from './utils/router';
 import type { ArchEdge, ArchNode, ComponentType, NodeConfig, ScenarioId } from './types/system';
 
@@ -249,7 +250,7 @@ function ChallengeWorkspace() {
           <button
             type="button"
             className="btn btn-ghost btn-sm"
-            onClick={() => launchChallenge(challenge.id)}
+            onClick={() => launchChallenge(challenge.id, true)}
             title="Reset to starter graph"
             aria-label="Reset starter graph"
             style={{ padding: '5px 7px' }}
@@ -449,7 +450,7 @@ function ChallengeWorkspace() {
         maxModule={challenge.moduleId}
         strictFocus
         hideToolbar
-        onResetStarter={() => launchChallenge(challenge.id)}
+        onResetStarter={() => launchChallenge(challenge.id, true)}
         title={challenge.title}
       />
     </div>
@@ -968,6 +969,84 @@ export default function App() {
     const handleOpenGlossary = () => setGlossaryOpen(true);
     window.addEventListener('sysforge:open-glossary', handleOpenGlossary);
     return () => window.removeEventListener('sysforge:open-glossary', handleOpenGlossary);
+  }, []);
+
+  // Hydrate from Local SQLite Database (or IndexedDB) on boot & auto-save on changes
+  useEffect(() => {
+    let cancelled = false;
+    let saveTimer: ReturnType<typeof setTimeout> | null = null;
+    let lastSerialized = '';
+
+    const initLocalDb = async () => {
+      const store = useAppStore.getState();
+      store.setDbMeta({ dbSyncStatus: 'loading' });
+      const loaded = await loadProgressFromLocalDb();
+      if (cancelled) return;
+
+      if (loaded.state) {
+        const currentUrlRoute = parsePath(window.location.pathname);
+        store.hydrateFromExternalState(loaded.state);
+        // Keep the user on the explicit URL they loaded if one was specified
+        if (currentUrlRoute) {
+          if (currentUrlRoute.activeView === 'challenge' && currentUrlRoute.activeChallengeId) {
+            useAppStore.getState().launchChallenge(currentUrlRoute.activeChallengeId);
+          } else if (currentUrlRoute.activeView === 'academy' && currentUrlRoute.activeLessonId) {
+            useAppStore
+              .getState()
+              .openLesson(currentUrlRoute.activeModuleId ?? 1, currentUrlRoute.activeLessonId);
+          } else {
+            useAppStore.getState().setActiveView(currentUrlRoute.activeView);
+          }
+        }
+        lastSerialized = JSON.stringify(useAppStore.getState().getPersistableSnapshot());
+        useAppStore.getState().setDbMeta({
+          dbSyncStatus: 'saved',
+          dbEngine: loaded.engine,
+          lastSavedAt: loaded.updatedAt ?? Date.now(),
+        });
+      } else {
+        const snap = store.getPersistableSnapshot();
+        lastSerialized = JSON.stringify(snap);
+        const saved = await saveProgressToLocalDb(snap);
+        if (!cancelled) {
+          useAppStore.getState().setDbMeta({
+            dbSyncStatus: 'saved',
+            dbEngine: saved.engine,
+            lastSavedAt: saved.updatedAt,
+          });
+        }
+      }
+    };
+
+    void initLocalDb();
+
+    const unsubscribe = useAppStore.subscribe((state) => {
+      if (state.dbSyncStatus === 'loading') return;
+      const snap = state.getPersistableSnapshot();
+      const serialized = JSON.stringify(snap);
+      if (serialized === lastSerialized) return;
+      lastSerialized = serialized;
+
+      useAppStore.getState().setDbMeta({ dbSyncStatus: 'saving' });
+      if (saveTimer) clearTimeout(saveTimer);
+      saveTimer = setTimeout(() => {
+        void saveProgressToLocalDb(snap).then((res) => {
+          if (!cancelled) {
+            useAppStore.getState().setDbMeta({
+              dbSyncStatus: res.ok ? 'saved' : 'error',
+              dbEngine: res.engine,
+              lastSavedAt: res.updatedAt,
+            });
+          }
+        });
+      }, 600);
+    });
+
+    return () => {
+      cancelled = true;
+      if (saveTimer) clearTimeout(saveTimer);
+      unsubscribe();
+    };
   }, []);
 
   return (

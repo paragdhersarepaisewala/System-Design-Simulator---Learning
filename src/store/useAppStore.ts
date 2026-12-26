@@ -20,6 +20,26 @@ import { CURRICULUM_MODULES } from '../data/curriculum';
 import { BLUEPRINTS } from '../data/blueprints';
 import { buildCustomProjectPreset, SELF_PROJECT_PRESETS } from '../data/selfProjects';
 import { runSimulation } from '../engine/simulator';
+import type { ClientDbEngine } from '../utils/localDb';
+
+function syncLabPatch(
+  state: Pick<AppState, 'activeView' | 'activeChallengeId' | 'labGraphs'>,
+  nextNodes: ArchNode[],
+  nextEdges: ArchEdge[]
+): Partial<AppState> {
+  if (state.activeView === 'challenge' && state.activeChallengeId) {
+    return {
+      labGraphs: {
+        ...state.labGraphs,
+        [state.activeChallengeId]: {
+          nodes: nextNodes,
+          edges: nextEdges,
+        },
+      },
+    };
+  }
+  return {};
+}
 
 const DEFAULT_SANDBOX_PROFILE: TrafficProfile = {
   baseRps: 2500,
@@ -105,11 +125,12 @@ export interface AppState {
   answerQuiz: (quizId: string, optionId: string, isCorrect: boolean) => void;
   completeLesson: (lessonId: string) => void;
   completeChallenge: (challengeId: string) => void;
-  launchChallenge: (challengeId: string) => void;
+  launchChallenge: (challengeId: string, resetToStarter?: boolean) => void;
 
   // Active Workbench Graph (Challenge & Sandbox)
   nodes: ArchNode[];
   edges: ArchEdge[];
+  labGraphs: Record<string, { nodes: ArchNode[]; edges: ArchEdge[] }>;
   sandboxProfile: TrafficProfile;
   setSandboxProfile: (profileOrPatch: TrafficProfile | Partial<TrafficProfile>) => void;
   setGraph: (nodes: ArchNode[], edges: ArchEdge[]) => void;
@@ -143,6 +164,15 @@ export interface AppState {
   showPostMortem: boolean;
   setShowPostMortem: (show: boolean) => void;
   runCurrentSimulation: (profileOverride?: TrafficProfile) => void;
+
+  // Local Database Sync
+  dbSyncStatus: 'idle' | 'loading' | 'saving' | 'saved' | 'error';
+  dbEngine: ClientDbEngine;
+  lastSavedAt: number | null;
+  setDbMeta: (patch: Partial<Pick<AppState, 'dbSyncStatus' | 'dbEngine' | 'lastSavedAt'>>) => void;
+  getPersistableSnapshot: () => Record<string, unknown>;
+  hydrateFromExternalState: (external: Record<string, unknown>) => void;
+  resetAllProgress: () => void;
 }
 
 function resolveProfileForState(
@@ -208,25 +238,40 @@ export const useAppStore = create<AppState>()(
           };
         }),
 
-      launchChallenge: (challengeId) => {
+      launchChallenge: (challengeId, resetToStarter = false) => {
         const mod = CURRICULUM_MODULES.find((m) => m.challenge.id === challengeId);
         if (!mod) return;
-        const starterNodes = cloneNodes(mod.challenge.starterNodes);
-        const starterEdges = cloneEdges(mod.challenge.starterEdges);
+        const currentState = get();
+        const savedLab = !resetToStarter ? currentState.labGraphs[challengeId] : undefined;
+        const hasSavedLab = Boolean(savedLab && savedLab.nodes.length > 0);
+        const targetNodes = hasSavedLab
+          ? cloneNodes(savedLab!.nodes)
+          : cloneNodes(mod.challenge.starterNodes);
+        const targetEdges = hasSavedLab
+          ? cloneEdges(savedLab!.edges)
+          : cloneEdges(mod.challenge.starterEdges);
         const initialScenario: ScenarioId = mod.challenge.requiredScenarios[0] ?? 'normal';
         const simResult = runSimulation(
-          starterNodes,
-          starterEdges,
+          targetNodes,
+          targetEdges,
           mod.challenge.profile,
           initialScenario
         );
+
+        let nextLabGraphs = currentState.labGraphs;
+        if (resetToStarter && currentState.labGraphs[challengeId]) {
+          const rest = { ...currentState.labGraphs };
+          delete rest[challengeId];
+          nextLabGraphs = rest;
+        }
 
         set({
           activeModuleId: mod.id,
           activeChallengeId: challengeId,
           activeView: 'challenge',
-          nodes: starterNodes,
-          edges: starterEdges,
+          nodes: targetNodes,
+          edges: targetEdges,
+          labGraphs: nextLabGraphs,
           activeScenario: initialScenario,
           selectedNodeId: null,
           showPostMortem: false,
@@ -247,6 +292,7 @@ export const useAppStore = create<AppState>()(
       // Active Workbench Graph
       nodes: cloneNodes(BLUEPRINTS[0]?.nodes ?? []),
       edges: cloneEdges(BLUEPRINTS[0]?.edges ?? []),
+      labGraphs: {},
       sandboxProfile: BLUEPRINTS[0]?.profile ?? DEFAULT_SANDBOX_PROFILE,
 
       setSandboxProfile: (profileOrPatch) =>
@@ -259,7 +305,11 @@ export const useAppStore = create<AppState>()(
           if (state.activeView === 'self-project') {
             return { projectNodes: nodes, projectEdges: edges };
           }
-          return { nodes, edges };
+          return {
+            nodes,
+            edges,
+            ...syncLabPatch(state, nodes, edges),
+          };
         }),
 
       addNode: (type, position) =>
@@ -292,6 +342,7 @@ export const useAppStore = create<AppState>()(
           return {
             nodes: nextNodes,
             selectedNodeId: newNode.id,
+            ...syncLabPatch(state, nextNodes, state.edges),
           };
         }),
 
@@ -333,7 +384,7 @@ export const useAppStore = create<AppState>()(
             };
           }
 
-          return { nodes: nextNodes };
+          return { nodes: nextNodes, ...syncLabPatch(state, nextNodes, state.edges) };
         }),
 
       updateNodeLabel: (nodeId, label) =>
@@ -352,7 +403,9 @@ export const useAppStore = create<AppState>()(
               : node
           );
 
-          return isSelfProject ? { projectNodes: nextNodes } : { nodes: nextNodes };
+          return isSelfProject
+            ? { projectNodes: nextNodes }
+            : { nodes: nextNodes, ...syncLabPatch(state, nextNodes, state.edges) };
         }),
 
       removeNode: (nodeId) =>
@@ -389,6 +442,7 @@ export const useAppStore = create<AppState>()(
             nodes: nextNodes,
             edges: nextEdges,
             selectedNodeId: nextSelected,
+            ...syncLabPatch(state, nextNodes, nextEdges),
           };
         }),
 
@@ -423,6 +477,7 @@ export const useAppStore = create<AppState>()(
 
           return {
             edges: nextEdges,
+            ...syncLabPatch(state, targetNodes, nextEdges),
           };
         }),
 
@@ -709,10 +764,11 @@ export const useAppStore = create<AppState>()(
             decisionLedger: [record, ...state.decisionLedger],
           });
         } else {
-          set({
+          set((curr) => ({
             nodes: nextNodes,
             edges: nextEdges,
-          });
+            ...syncLabPatch(curr, nextNodes, nextEdges),
+          }));
         }
 
         get().runCurrentSimulation();
@@ -776,6 +832,72 @@ export const useAppStore = create<AppState>()(
           xp: nextXp,
         });
       },
+
+      // Local Database Sync
+      dbSyncStatus: 'idle',
+      dbEngine: 'sqlite',
+      lastSavedAt: null,
+      setDbMeta: (patch) => set(patch),
+      getPersistableSnapshot: () => {
+        const s = get();
+        return {
+          activeView: s.activeView,
+          activeModuleId: s.activeModuleId,
+          activeLessonId: s.activeLessonId,
+          activeChallengeId: s.activeChallengeId,
+          completedLessonIds: s.completedLessonIds,
+          completedChallengeIds: s.completedChallengeIds,
+          challengePassedScenarios: s.challengePassedScenarios,
+          quizAnswers: s.quizAnswers,
+          xp: s.xp,
+          nodes: s.nodes,
+          edges: s.edges,
+          labGraphs: s.labGraphs,
+          sandboxProfile: s.sandboxProfile,
+          activeProject: s.activeProject,
+          currentEpoch: s.currentEpoch,
+          projectNodes: s.projectNodes,
+          projectEdges: s.projectEdges,
+          decisionLedger: s.decisionLedger,
+          epochSnapshots: s.epochSnapshots,
+          completedEpochs: s.completedEpochs,
+          activeScenario: s.activeScenario,
+        };
+      },
+      hydrateFromExternalState: (external) => {
+        set((state) => ({
+          ...state,
+          ...external,
+        }));
+      },
+      resetAllProgress: () => {
+        set({
+          activeView: 'academy',
+          activeModuleId: CURRICULUM_MODULES[0]?.id ?? 1,
+          activeLessonId: '',
+          activeChallengeId: null,
+          completedLessonIds: [],
+          completedChallengeIds: [],
+          challengePassedScenarios: {},
+          quizAnswers: {},
+          xp: 0,
+          nodes: cloneNodes(BLUEPRINTS[0]?.nodes ?? []),
+          edges: cloneEdges(BLUEPRINTS[0]?.edges ?? []),
+          labGraphs: {},
+          sandboxProfile: BLUEPRINTS[0]?.profile ?? DEFAULT_SANDBOX_PROFILE,
+          activeProject: null,
+          currentEpoch: 1,
+          projectNodes: [],
+          projectEdges: [],
+          decisionLedger: [],
+          epochSnapshots: {},
+          completedEpochs: [],
+          activeScenario: 'normal',
+          selectedNodeId: null,
+          showPostMortem: false,
+          lastSimulationResult: null,
+        });
+      },
     }),
     {
       name: 'sysforge-state-v1',
@@ -791,6 +913,7 @@ export const useAppStore = create<AppState>()(
         xp: state.xp,
         nodes: state.nodes,
         edges: state.edges,
+        labGraphs: state.labGraphs,
         sandboxProfile: state.sandboxProfile,
         activeProject: state.activeProject,
         currentEpoch: state.currentEpoch,
