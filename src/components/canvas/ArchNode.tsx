@@ -129,6 +129,27 @@ function ArchNodeComponent({ id, data, selected }: NodeProps<ArchNodeType>) {
 
   const statusClass = metric ? `status-${metric.status}` : '';
   const utilPct = metric ? Math.min(100, Math.round(metric.utilization * 100)) : 0;
+  const visuals = metric?.visuals;
+  const toneColor =
+    metric?.actionTone === 'crimson'
+      ? '#fca5a5'
+      : metric?.actionTone === 'amber'
+      ? 'var(--accent-amber)'
+      : metric?.actionTone === 'violet'
+      ? 'var(--accent-violet)'
+      : metric?.actionTone === 'emerald'
+      ? 'var(--accent-emerald)'
+      : 'var(--accent-cyan)';
+  const toneBg =
+    metric?.actionTone === 'crimson'
+      ? 'var(--accent-crimson-soft)'
+      : metric?.actionTone === 'amber'
+      ? 'var(--accent-amber-soft)'
+      : metric?.actionTone === 'violet'
+      ? 'var(--accent-violet-soft)'
+      : metric?.actionTone === 'emerald'
+      ? 'var(--accent-emerald-soft)'
+      : 'var(--accent-cyan-soft)';
 
   return (
     <div
@@ -180,6 +201,115 @@ function ArchNodeComponent({ id, data, selected }: NodeProps<ArchNodeType>) {
 
         {metric && (
           <div className="arch-node-metrics">
+            {/* Live Action Badge */}
+            {metric.actionBadge && (
+              <div
+                style={{
+                  fontSize: 10.5,
+                  fontWeight: 600,
+                  fontFamily: 'var(--font-mono)',
+                  padding: '2px 6px',
+                  borderRadius: 'var(--radius-xs)',
+                  background: toneBg,
+                  color: toneColor,
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap',
+                }}
+                title={metric.actionBadge}
+              >
+                {metric.actionBadge}
+              </div>
+            )}
+
+            {/* Server Pod Rack Visual (for App Servers / Microservices) */}
+            {visuals?.podLoads && visuals.podLoads.length > 1 && (
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 3,
+                }}
+                title="Per-instance load bars"
+              >
+                {visuals.podLoads.map((load, idx) => {
+                  const pct = Math.min(100, Math.round(load * 100));
+                  const barColor =
+                    load >= 0.95
+                      ? 'var(--accent-crimson)'
+                      : load >= 0.75
+                      ? 'var(--accent-amber)'
+                      : 'var(--accent-emerald)';
+                  return (
+                    <div
+                      key={idx}
+                      style={{
+                        flex: 1,
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 2,
+                        alignItems: 'center',
+                      }}
+                    >
+                      <div
+                        style={{
+                          width: '100%',
+                          height: 5,
+                          borderRadius: 2,
+                          background: 'var(--bg-input)',
+                          overflow: 'hidden',
+                        }}
+                      >
+                        <div
+                          style={{
+                            width: `${pct}%`,
+                            height: '100%',
+                            background: barColor,
+                          }}
+                        />
+                      </div>
+                      <span className="mono" style={{ fontSize: 8.5, color: 'var(--text-dim)' }}>
+                        #{idx + 1}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* Cache / CDN Hit vs Miss Split Bar */}
+            {visuals?.hitRatePct !== undefined && (
+              <div
+                style={{ display: 'flex', flexDirection: 'column', gap: 2 }}
+                title={`Hit ${visuals.hitRatePct}% vs Miss ${100 - visuals.hitRatePct}%`}
+              >
+                <div style={{ display: 'flex', height: 4, borderRadius: 3, overflow: 'hidden', background: 'var(--bg-input)' }}>
+                  <div style={{ width: `${visuals.hitRatePct}%`, background: 'var(--accent-emerald)' }} />
+                  <div style={{ width: `${100 - visuals.hitRatePct}%`, background: 'rgba(245, 158, 11, 0.5)' }} />
+                </div>
+              </div>
+            )}
+
+            {/* Queue Segmented Fill Bar */}
+            {visuals?.queueFillPct !== undefined && (
+              <div style={{ display: 'flex', gap: 2 }} title={`Queue buffer ${visuals.queueFillPct}%`}>
+                {[20, 40, 60, 80, 100].map((thresh) => (
+                  <div
+                    key={thresh}
+                    style={{
+                      flex: 1,
+                      height: 4,
+                      borderRadius: 2,
+                      background:
+                        visuals.queueFillPct! >= thresh - 10
+                          ? 'var(--accent-violet)'
+                          : 'var(--bg-input)',
+                    }}
+                  />
+                ))}
+              </div>
+            )}
+
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
               <span className="arch-chip" style={{ color: 'var(--accent-cyan)' }}>
                 {formatCompactRps(metric.handledRps)}/{formatCompactRps(metric.incomingRps)} rps

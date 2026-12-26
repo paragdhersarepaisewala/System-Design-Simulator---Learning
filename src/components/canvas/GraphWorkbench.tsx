@@ -386,6 +386,45 @@ function WorkbenchInner({
               <Controls showInteractive={false} />
             </ReactFlow>
 
+            {/* Unobtrusive Packet Legend when simulation is active */}
+            {sim && (
+              <div
+                style={{
+                  position: 'absolute',
+                  bottom: 14,
+                  right: 14,
+                  zIndex: 15,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 10,
+                  padding: '4px 10px',
+                  borderRadius: 'var(--radius-full)',
+                  background: 'rgba(15, 22, 35, 0.88)',
+                  border: '1px solid var(--border-subtle)',
+                  fontSize: 10.5,
+                  color: 'var(--text-muted)',
+                  pointerEvents: 'none',
+                }}
+              >
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                  <span style={{ width: 7, height: 7, borderRadius: 999, background: '#38bdf8' }} />
+                  Read/HTTP
+                </span>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                  <span style={{ width: 7, height: 7, borderRadius: 999, background: '#10b981' }} />
+                  Cache Hit
+                </span>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                  <span style={{ width: 7, height: 7, borderRadius: 999, background: '#a78bfa' }} />
+                  Async
+                </span>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                  <span style={{ width: 7, height: 7, borderRadius: 999, background: '#ef4444' }} />
+                  Failed
+                </span>
+              </div>
+            )}
+
             {/* Non-intrusive 1-line floating result pill (0px layout height) */}
             {sim && !bannerDismissed && (
               <div

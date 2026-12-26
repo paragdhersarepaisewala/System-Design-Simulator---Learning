@@ -26,6 +26,19 @@ function getEdgeColor(
   return 'var(--border-strong)';
 }
 
+function getPacketColor(edgeMetric?: EdgeMetric): string {
+  if (!edgeMetric) return '#38bdf8';
+  if (edgeMetric.status === 'failed' || edgeMetric.packetKind === 'error') {
+    return '#ef4444';
+  }
+  if (edgeMetric.status === 'saturated') return '#f59e0b';
+  if (edgeMetric.packetKind === 'cache-hit') return '#10b981';
+  if (edgeMetric.packetKind === 'async' || edgeMetric.status === 'async') {
+    return '#a78bfa';
+  }
+  return '#38bdf8';
+}
+
 function FlowEdgeComponent({
   id,
   sourceX,
@@ -57,9 +70,28 @@ function FlowEdgeComponent({
     edgeMetric && edgeMetric.rps > 0 && edgeMetric.status !== 'failed'
   );
   const strokeColor = getEdgeColor(edgeMetric?.status, data?.protocol, selected);
+  const packetColor = getPacketColor(edgeMetric);
   const badgeText = edgeMetric
-    ? `${formatCompactRps(edgeMetric.rps)}/s`
+    ? edgeMetric.flowNote
+      ? `${formatCompactRps(edgeMetric.rps)}/s · ${edgeMetric.flowNote}`
+      : `${formatCompactRps(edgeMetric.rps)}/s`
     : data?.label ?? data?.protocol;
+
+  // Compute packet count & speed from RPS & saturation
+  const rps = edgeMetric?.rps ?? 0;
+  const packetCount =
+    rps >= 5000 ? 4 : rps >= 1200 ? 3 : rps >= 200 ? 2 : rps > 0 ? 1 : 0;
+  const durationSec =
+    edgeMetric?.status === 'saturated'
+      ? 2.4
+      : rps >= 3000
+      ? 0.95
+      : rps >= 800
+      ? 1.25
+      : 1.6;
+  const siblingCount = Math.max(1, edgeMetric?.siblingCount ?? 1);
+  const phaseIndex = edgeMetric?.phaseIndex ?? 0;
+  const phaseOffset = (phaseIndex / siblingCount) * (durationSec / Math.max(1, packetCount));
 
   return (
     <>
@@ -72,9 +104,52 @@ function FlowEdgeComponent({
         style={{
           stroke: strokeColor,
           strokeWidth: selected ? 2.5 : isFlowing ? 2 : 1.5,
-          opacity: edgeMetric?.status === 'failed' ? 0.8 : 0.92,
+          opacity: edgeMetric?.status === 'failed' ? 0.78 : 0.92,
         }}
       />
+
+      {/* Live Animated Traffic Packets along the exact bezier path */}
+      {!prefersReducedMotion && isFlowing && packetCount > 0 && (
+        <g style={{ pointerEvents: 'none' }}>
+          {Array.from({ length: packetCount }).map((_, idx) => {
+            const beginSec = (
+              (idx * durationSec) / packetCount +
+              phaseOffset
+            ).toFixed(2);
+            return (
+              <circle
+                key={`${id}-pkt-${idx}`}
+                r={edgeMetric?.status === 'saturated' ? 3.5 : 3}
+                fill={packetColor}
+                style={{ filter: `drop-shadow(0 0 4px ${packetColor})` }}
+              >
+                <animateMotion
+                  dur={`${durationSec}s`}
+                  begin={`${beginSec}s`}
+                  repeatCount="indefinite"
+                  path={edgePath}
+                />
+              </circle>
+            );
+          })}
+        </g>
+      )}
+
+      {/* Failed / Blocked X pulse indicator on broken wire */}
+      {!prefersReducedMotion && edgeMetric?.status === 'failed' && (
+        <g style={{ pointerEvents: 'none' }}>
+          <circle r={4} fill="#ef4444" opacity={0.85}>
+            <animateMotion
+              dur="1.8s"
+              repeatCount="indefinite"
+              keyPoints="0;0.45;0.45"
+              keyTimes="0;0.6;1"
+              calcMode="linear"
+              path={edgePath}
+            />
+          </circle>
+        </g>
+      )}
 
       <EdgeLabelRenderer>
         <div

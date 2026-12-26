@@ -26,6 +26,13 @@ export function evaluateLabTask(
   if (check.type === 'config-check' && check.componentType && check.configKey) {
     const matchingNodes = nodes.filter((n) => n.data.componentType === check.componentType);
     if (matchingNodes.length === 0) return false;
+    if (
+      check.configKey === 'instances' &&
+      check.minNumber !== undefined &&
+      matchingNodes.length >= check.minNumber
+    ) {
+      return true;
+    }
     return matchingNodes.some((n) => {
       const val = n.data.config?.[check.configKey!];
       if (check.minNumber !== undefined) {

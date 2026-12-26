@@ -416,8 +416,17 @@ export function simulateCore(
     );
     m.errorRate = legitShare > 0 ? round4(legitDropped / legitShare) : 0;
     m.status = legitDropped > 0 ? 'saturated' : 'healthy';
+    m.visuals = { blockedRps: round2(botsBlocked) };
     if (botsBlocked > 0) {
       m.notes.push(`Blocked ${Math.round(botsBlocked)} bot RPS`);
+      m.actionBadge = `Blocked ${Math.round(botsBlocked).toLocaleString()}/s`;
+      m.actionTone = legitDropped > 0 ? 'amber' : 'emerald';
+    } else if (legitDropped > 0) {
+      m.actionBadge = `Throttled ${Math.round(legitDropped).toLocaleString()}/s`;
+      m.actionTone = 'crimson';
+    } else {
+      m.actionBadge = 'All legit traffic passed';
+      m.actionTone = 'emerald';
     }
     if (legitDropped > 0) {
       m.notes.push(`Throttled ${Math.round(legitDropped)} legit RPS (rateLimitRps=${capLimit})`);
@@ -488,6 +497,9 @@ export function simulateCore(
       m.latencyMs = mm1LatencyMs(COMPONENT_CATALOG.cdn.baseLatencyMs, m.utilization);
       m.status = 'healthy';
       m.notes.push(`Offloaded ${Math.round(offloadRatio * 100)}% of static traffic`);
+      m.visuals = { hitRatePct: Math.round(offloadRatio * 100) };
+      m.actionBadge = `${Math.round(offloadRatio * 100)}% Edge Hit`;
+      m.actionTone = 'emerald';
     }
     timeline.push({
       tMs: 30,
@@ -503,25 +515,8 @@ export function simulateCore(
   const originIncomingRps =
     Math.max(0, dynamicRps - throttledLegitRps) + staticMissRps + remainingBotRps;
 
+  const primaryLbAlgo = lbNodes[0]?.data.config.lbAlgorithm ?? 'round-robin';
   let lbSkewPenalty = 1.0;
-  for (const lb of lbNodes) {
-    const m = nodeMetrics[lb.id];
-    const share = originIncomingRps / lbNodes.length;
-    m.incomingRps = round2(share);
-    m.utilization = round4(share / m.effectiveCapacityRps);
-    const baseLbMs = lb.data.config.lbLayer === 'l4' ? 2 : 4;
-    m.latencyMs = mm1LatencyMs(baseLbMs, m.utilization);
-    const dropped = Math.max(0, share - m.effectiveCapacityRps);
-    m.droppedRps = round2(dropped);
-    m.handledRps = round2(share - dropped);
-    m.errorRate = share > 0 ? round4(dropped / share) : 0;
-    m.status = m.utilization > 0.95 ? 'saturated' : 'healthy';
-    extraLatencyMs += m.latencyMs;
-    if (lb.data.config.lbAlgorithm === 'ip-hash' && scenario.hotKeySkew > 0.2) {
-      lbSkewPenalty = 0.75;
-      m.notes.push('IP-hash causing uneven backend distribution');
-    }
-  }
 
   // 6. Compute Tier (App Server, WS Gateway, Microservice + Circuit Breaker)
   const primaryCompute = [
@@ -539,6 +534,38 @@ export function simulateCore(
   const activeCompute =
     primaryCompute.length > 0 ? primaryCompute : microservices;
 
+  for (const lb of lbNodes) {
+    const m = nodeMetrics[lb.id];
+    const share = originIncomingRps / lbNodes.length;
+    m.incomingRps = round2(share);
+    m.utilization = round4(share / m.effectiveCapacityRps);
+    const baseLbMs = lb.data.config.lbLayer === 'l4' ? 2 : 4;
+    m.latencyMs = mm1LatencyMs(baseLbMs, m.utilization);
+    const dropped = Math.max(0, share - m.effectiveCapacityRps);
+    m.droppedRps = round2(dropped);
+    m.handledRps = round2(share - dropped);
+    m.errorRate = share > 0 ? round4(dropped / share) : 0;
+    m.status = m.utilization > 0.95 ? 'saturated' : 'healthy';
+    extraLatencyMs += m.latencyMs;
+    const algo = lb.data.config.lbAlgorithm ?? 'round-robin';
+    const algoLabel =
+      algo === 'least-conn' ? 'LC' : algo === 'ip-hash' ? 'IP-Hash' : 'RR';
+    m.visuals = {
+      lbAlgorithm: algo,
+      lbTargetCount: activeCompute.length,
+    };
+    m.actionBadge =
+      activeCompute.length > 1
+        ? `${algoLabel} → ${activeCompute.length} servers`
+        : `${algoLabel} → 1 server`;
+    m.actionTone = algo === 'ip-hash' && scenario.hotKeySkew > 0.2 ? 'amber' : 'cyan';
+
+    if (algo === 'ip-hash' && scenario.hotKeySkew > 0.2) {
+      lbSkewPenalty = 0.75;
+      m.notes.push('IP-hash causing uneven backend distribution');
+    }
+  }
+
   for (const comp of activeCompute) {
     const { capacity, autoScaleColdStartMs } = computeNodeBaseCapacity(
       comp,
@@ -550,10 +577,26 @@ export function simulateCore(
     computeColdStart = Math.max(computeColdStart, autoScaleColdStartMs);
   }
 
+  // Compute per-node share according to Load Balancer algorithm across separate compute nodes
+  const computeShares: number[] = activeCompute.map((comp, idx) => {
+    if (activeCompute.length <= 1) return 1;
+    if (lbNodes.length > 0 && primaryLbAlgo === 'round-robin') {
+      return 1 / activeCompute.length;
+    }
+    if (lbNodes.length > 0 && primaryLbAlgo === 'ip-hash') {
+      // Sticky IP-hash concentrates ~58% on node #0 when >=2 servers exist
+      if (idx === 0) return 0.58;
+      return 0.42 / (activeCompute.length - 1);
+    }
+    // least-conn (or proportional fallback) distributes by capacity
+    return nodeMetrics[comp.id].effectiveCapacityRps / Math.max(1, computeCapacityTotal);
+  });
+
   let computeDropped = 0;
-  for (const comp of activeCompute) {
+  for (let i = 0; i < activeCompute.length; i++) {
+    const comp = activeCompute[i];
     const m = nodeMetrics[comp.id];
-    const shareRatio = m.effectiveCapacityRps / Math.max(1, computeCapacityTotal);
+    const shareRatio = computeShares[i] ?? 1 / Math.max(1, activeCompute.length);
     const inc = originIncomingRps * shareRatio;
     m.incomingRps = round2(inc);
     m.utilization = round4(inc / m.effectiveCapacityRps);
@@ -565,6 +608,22 @@ export function simulateCore(
     m.errorRate = inc > 0 ? round4(dropped / inc) : 0;
     if (m.status !== 'chaos-hit') {
       m.status = m.utilization > 0.95 ? 'saturated' : 'healthy';
+    }
+    const instCount = Math.min(6, Math.max(1, comp.data.config.instances ?? 1));
+    const podLoads = Array.from({ length: instCount }, (_, pIdx) => {
+      const jitter = instCount > 1 && primaryLbAlgo === 'ip-hash' && pIdx === 0 ? 1.25 : 1;
+      return round4(clamp(m.utilization * jitter, 0, 1.5));
+    });
+    m.visuals = { ...(m.visuals ?? {}), podLoads };
+    if (dropped > 0) {
+      m.actionBadge = `OVERLOADED · -${Math.round(dropped).toLocaleString()}/s`;
+      m.actionTone = 'crimson';
+    } else if (m.utilization > 0.8) {
+      m.actionBadge = `Busy (${Math.round(m.utilization * 100)}%)`;
+      m.actionTone = 'amber';
+    } else {
+      m.actionBadge = `${Math.round(shareRatio * 100)}% share · ${Math.round(m.latencyMs)}ms`;
+      m.actionTone = 'emerald';
     }
     computeDropped += dropped;
     computeLatencySum += m.latencyMs * shareRatio;
@@ -601,6 +660,9 @@ export function simulateCore(
       cbMetric.handledRps = cbMetric.incomingRps;
       cbMetric.status = 'healthy';
       cbMetric.notes.push(`Circuit OPEN: ${fallback} active`);
+      cbMetric.visuals = { breakerTripped: true };
+      cbMetric.actionBadge = `TRIPPED · ${fallback}`;
+      cbMetric.actionTone = 'amber';
 
       if (fallback === 'fail-fast') {
         extraLatencyMs += 4;
@@ -738,6 +800,21 @@ export function simulateCore(
       if (m.status === 'bypassed') {
         m.status = m.utilization > 0.95 ? 'saturated' : 'healthy';
       }
+      const hitPct = Math.round(redisHitRate * 100);
+      m.visuals = { hitRatePct: hitPct };
+      if (m.status === 'chaos-hit') {
+        m.actionBadge =
+          cfg.cacheStrategy === 'write-back'
+            ? 'CRASHED · DATA LOST!'
+            : 'CRASHED · 100% MISS';
+        m.actionTone = 'crimson';
+      } else if (scenario.cacheInvalidationBurst && !cfg.stampedeProtection) {
+        m.actionBadge = `STAMPEDE · ${hitPct}% Hit`;
+        m.actionTone = 'crimson';
+      } else {
+        m.actionBadge = `${hitPct}% Cache Hit`;
+        m.actionTone = 'emerald';
+      }
     }
   }
 
@@ -787,6 +864,13 @@ export function simulateCore(
       );
       m.handledRps = round2(Math.min(share, m.effectiveCapacityRps));
       m.status = workerNodes.length === 0 ? 'saturated' : 'healthy';
+      const fillPct = Math.min(100, Math.round(m.utilization * 100));
+      m.visuals = { queueFillPct: fillPct };
+      m.actionBadge =
+        workerNodes.length === 0
+          ? 'No Workers Draining!'
+          : `Buffered (${fillPct}% full)`;
+      m.actionTone = workerNodes.length === 0 ? 'crimson' : 'violet';
       if (workerNodes.length === 0) {
         m.notes.push('No Worker Pool connected to drain queue');
       }
@@ -1086,9 +1170,22 @@ export function simulateCore(
     }
   }
 
-  // Update edge metrics for reachable edges
+  // Update edge metrics for reachable edges (with packet kind, phase stagger & flow notes)
+  const nodeMap = new Map(nodes.map((n) => [n.id, n]));
+  const lbOutCounts = new Map<string, number>();
+  const lbOutSeen = new Map<string, number>();
   for (const e of edges) {
     if (!reachableIds.has(e.source) || !reachableIds.has(e.target)) continue;
+    const srcNode = nodeMap.get(e.source);
+    if (srcNode?.data.componentType === 'load-balancer') {
+      lbOutCounts.set(e.source, (lbOutCounts.get(e.source) ?? 0) + 1);
+    }
+  }
+
+  for (const e of edges) {
+    if (!reachableIds.has(e.source) || !reachableIds.has(e.target)) continue;
+    const srcNode = nodeMap.get(e.source);
+    const tgtNode = nodeMap.get(e.target);
     const srcMetric = nodeMetrics[e.source];
     const tgtMetric = nodeMetrics[e.target];
     const flowRps = Math.min(srcMetric.handledRps, tgtMetric.incomingRps || srcMetric.handledRps);
@@ -1099,10 +1196,56 @@ export function simulateCore(
     } else if (tgtMetric.status === 'saturated') {
       edgeStatus = 'saturated';
     }
+
+    let packetKind: EdgeMetric['packetKind'] =
+      e.data?.protocol === 'async' ? 'async' : 'read';
+    if (edgeStatus === 'failed') {
+      packetKind = 'error';
+    } else if (tgtNode?.data.componentType === 'redis-cache' || tgtNode?.data.componentType === 'cdn') {
+      packetKind = 'cache-hit';
+    } else if (tgtNode?.data.componentType === 'message-queue' || tgtNode?.data.componentType === 'event-stream') {
+      packetKind = 'async';
+    }
+
+    let phaseIndex: number | undefined;
+    let siblingCount: number | undefined;
+    let flowNote: string | undefined;
+
+    if (srcNode?.data.componentType === 'load-balancer') {
+      const totalSiblings = lbOutCounts.get(e.source) ?? 1;
+      const idx = lbOutSeen.get(e.source) ?? 0;
+      lbOutSeen.set(e.source, idx + 1);
+      phaseIndex = idx;
+      siblingCount = totalSiblings;
+      if (totalSiblings > 1 && srcMetric.handledRps > 0) {
+        const pct = Math.round((flowRps / Math.max(1, srcMetric.handledRps)) * 100);
+        const algoTag =
+          primaryLbAlgo === 'least-conn'
+            ? 'LC'
+            : primaryLbAlgo === 'ip-hash'
+            ? 'IP'
+            : 'RR';
+        flowNote = `${pct}% ${algoTag}`;
+      }
+    } else if (edgeStatus === 'failed') {
+      flowNote = 'Failed';
+    } else if (tgtMetric.droppedRps > 0) {
+      const dropStr =
+        tgtMetric.droppedRps >= 1000
+          ? `${(tgtMetric.droppedRps / 1000).toFixed(1)}k`
+          : `${Math.round(tgtMetric.droppedRps)}`;
+      flowNote = `-${dropStr} drop`;
+    }
+
     edgeMetrics[e.id] = {
       edgeId: e.id,
       rps: round2(flowRps),
       status: edgeStatus,
+      droppedRps: tgtMetric.droppedRps > 0 ? round2(tgtMetric.droppedRps) : 0,
+      packetKind,
+      phaseIndex,
+      siblingCount,
+      flowNote,
     };
   }
 

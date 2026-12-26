@@ -139,6 +139,7 @@ export interface AppState {
   updateNodeLabel: (nodeId: string, label: string) => void;
   removeNode: (nodeId: string) => void;
   removeEdge: (edgeId: string) => void;
+  splitNodeIntoInstances: (nodeId: string) => void;
   loadBlueprint: (blueprintId: string) => void;
 
   // Self-Project Carry-Forward State
@@ -493,6 +494,101 @@ export const useAppStore = create<AppState>()(
             ...syncLabPatch(state, targetNodes, nextEdges),
           };
         }),
+
+      splitNodeIntoInstances: (nodeId) => {
+        const state = get();
+        const isSelfProject = state.activeView === 'self-project';
+        const targetNodes = isSelfProject ? state.projectNodes : state.nodes;
+        const targetEdges = isSelfProject ? state.projectEdges : state.edges;
+        const sourceNode = targetNodes.find((n) => n.id === nodeId);
+        if (!sourceNode) return;
+        const count = Math.min(4, Math.max(2, sourceNode.data.config.instances ?? 2));
+        const baseLabel = sourceNode.data.label.replace(/\s*#\d+$/, '');
+
+        const updatedOriginal: ArchNode = {
+          ...sourceNode,
+          data: {
+            ...sourceNode.data,
+            label: `${baseLabel} #1`,
+            config: {
+              ...sourceNode.data.config,
+              instances: 1,
+            },
+          },
+        };
+
+        const incomingEdges = targetEdges.filter((e) => e.target === nodeId);
+        const outgoingEdges = targetEdges.filter((e) => e.source === nodeId);
+
+        const newSiblings: ArchNode[] = [];
+        const newEdges: ArchEdge[] = [];
+        const stamp = Date.now().toString(36);
+
+        for (let i = 2; i <= count; i++) {
+          const sibId = `${nodeId}-split-${i}-${stamp}`;
+          newSiblings.push({
+            id: sibId,
+            type: 'archNode',
+            position: {
+              x: sourceNode.position.x,
+              y: sourceNode.position.y + (i - 1) * 135,
+            },
+            data: {
+              componentType: sourceNode.data.componentType,
+              label: `${baseLabel} #${i}`,
+              config: {
+                ...sourceNode.data.config,
+                instances: 1,
+              },
+              ...(isSelfProject ? { addedInEpoch: state.currentEpoch } : {}),
+            },
+          });
+
+          for (const e of incomingEdges) {
+            newEdges.push({
+              ...e,
+              id: `e-split-in-${i}-${e.id}-${stamp}`,
+              target: sibId,
+            });
+          }
+          for (const e of outgoingEdges) {
+            newEdges.push({
+              ...e,
+              id: `e-split-out-${i}-${e.id}-${stamp}`,
+              source: sibId,
+            });
+          }
+        }
+
+        const nextNodes = targetNodes
+          .map((n) => (n.id === nodeId ? updatedOriginal : n))
+          .concat(newSiblings);
+        const nextEdges = [...targetEdges, ...newEdges];
+
+        if (isSelfProject) {
+          const record: DecisionRecord = {
+            id: `dec-${stamp}`,
+            timestamp: Date.now(),
+            epoch: state.currentEpoch,
+            action: 'added-node',
+            summary: `Split ${baseLabel} into ${count} separate servers`,
+            details: `Converted ${count} instances into ${count} visual nodes in Epoch ${state.currentEpoch}.`,
+          };
+          set({
+            projectNodes: nextNodes,
+            projectEdges: nextEdges,
+            decisionLedger: [record, ...state.decisionLedger],
+          });
+        } else {
+          set({
+            nodes: nextNodes,
+            edges: nextEdges,
+            ...syncLabPatch(state, nextNodes, nextEdges),
+          });
+        }
+
+        get().runCurrentSimulation();
+      },
 
       loadBlueprint: (blueprintId) => {
         const bp = BLUEPRINTS.find((b) => b.id === blueprintId);

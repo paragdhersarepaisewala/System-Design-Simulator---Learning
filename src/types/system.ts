@@ -181,6 +181,17 @@ export interface TrafficProfile {
 }
 
 export type NodeHealthStatus = 'healthy' | 'saturated' | 'failed' | 'bypassed' | 'chaos-hit';
+export type TrafficPacketKind = 'read' | 'write' | 'cache-hit' | 'blocked' | 'async' | 'error';
+
+export interface NodeVisuals {
+  hitRatePct?: number;
+  blockedRps?: number;
+  queueFillPct?: number;
+  breakerTripped?: boolean;
+  podLoads?: number[];
+  lbAlgorithm?: string;
+  lbTargetCount?: number;
+}
 
 export interface NodeMetric {
   nodeId: string;
@@ -194,12 +205,20 @@ export interface NodeMetric {
   status: NodeHealthStatus;
   monthlyCost: number;
   notes: string[];
+  actionBadge?: string;
+  actionTone?: 'emerald' | 'cyan' | 'amber' | 'crimson' | 'violet';
+  visuals?: NodeVisuals;
 }
 
 export interface EdgeMetric {
   edgeId: string;
   rps: number;
   status: 'healthy' | 'saturated' | 'failed' | 'async';
+  droppedRps?: number;
+  packetKind?: TrafficPacketKind;
+  phaseIndex?: number;
+  siblingCount?: number;
+  flowNote?: string;
 }
 
 export interface SimulationTimelineEvent {

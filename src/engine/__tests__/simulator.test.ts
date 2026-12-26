@@ -511,4 +511,42 @@ describe('Consequences & Counterfactuals engine', () => {
     expect(cleanIds).not.toContain('misplaced-client-direct-to-db');
     expect(cleanIds).not.toContain('misplaced-lb-dead-end');
   });
+
+  it('distributes traffic across separate App Server nodes by Load Balancer algorithm and populates visuals', () => {
+    const nodes = [
+      makeNode('client', 'client'),
+      makeNode('lb', 'load-balancer', { lbAlgorithm: 'round-robin' }),
+      makeNode('app1', 'app-server', { instances: 1, tier: 'small' }),
+      makeNode('app2', 'app-server', { instances: 1, tier: 'large' }),
+      makeNode('db', 'sql-db', { tier: 'large' }),
+    ];
+    const edges = [
+      makeEdge('client', 'lb'),
+      makeEdge('lb', 'app1'),
+      makeEdge('lb', 'app2'),
+      makeEdge('app1', 'db'),
+      makeEdge('app2', 'db'),
+    ];
+
+    const rrRes = runSimulation(nodes, edges, { ...baseProfile, baseRps: 1000 }, 'normal');
+    // Round-robin splits 50/50 regardless of server size
+    expect(rrRes.nodeMetrics.app1.incomingRps).toBeCloseTo(rrRes.nodeMetrics.app2.incomingRps, 0);
+    expect(rrRes.nodeMetrics.app1.utilization).toBeGreaterThan(rrRes.nodeMetrics.app2.utilization);
+    expect(rrRes.nodeMetrics.lb.actionBadge).toContain('RR');
+
+    const lcNodes = nodes.map((n) =>
+      n.id === 'lb' ? { ...n, data: { ...n.data, config: { lbAlgorithm: 'least-conn' as const } } } : n
+    );
+    const lcRes = runSimulation(lcNodes, edges, { ...baseProfile, baseRps: 1000 }, 'normal');
+    // Least-conn balances utilization by sending more to the larger server
+    expect(lcRes.nodeMetrics.app2.incomingRps).toBeGreaterThan(lcRes.nodeMetrics.app1.incomingRps);
+    expect(Math.abs(lcRes.nodeMetrics.app1.utilization - lcRes.nodeMetrics.app2.utilization)).toBeLessThan(0.05);
+
+    const ipNodes = nodes.map((n) =>
+      n.id === 'lb' ? { ...n, data: { ...n.data, config: { lbAlgorithm: 'ip-hash' as const } } } : n
+    );
+    const ipRes = runSimulation(ipNodes, edges, { ...baseProfile, baseRps: 1000 }, 'normal');
+    // IP-hash concentrates ~58% on the first node
+    expect(ipRes.nodeMetrics.app1.incomingRps).toBeGreaterThan(ipRes.nodeMetrics.app2.incomingRps);
+  });
 });

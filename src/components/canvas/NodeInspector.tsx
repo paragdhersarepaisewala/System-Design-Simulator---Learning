@@ -2,6 +2,7 @@ import {
   Activity,
   AlertTriangle,
   CheckCircle2,
+  GitFork,
   MapPin,
   Sparkles,
   Trash2,
@@ -47,6 +48,7 @@ export function NodeInspector({ maxModule }: { maxModule?: number }) {
   const updateNodeLabel = useAppStore((s) => s.updateNodeLabel);
   const removeNode = useAppStore((s) => s.removeNode);
   const removeEdge = useAppStore((s) => s.removeEdge);
+  const splitNodeIntoInstances = useAppStore((s) => s.splitNodeIntoInstances);
   const setSelectedNodeId = useAppStore((s) => s.setSelectedNodeId);
 
   const selectedNode = nodes.find((n) => n.id === selectedNodeId) ?? null;
@@ -399,6 +401,21 @@ export function NodeInspector({ maxModule }: { maxModule?: number }) {
                     {lockedFieldCount} advanced setting{lockedFieldCount > 1 ? 's' : ''} unlock in later modules.
                   </div>
                 )}
+
+                {(selectedNode.data.componentType === 'app-server' ||
+                  selectedNode.data.componentType === 'microservice') &&
+                  (config.instances ?? 1) >= 2 && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => splitNodeIntoInstances(selectedNode.id)}
+                      title="Convert instances into separate server boxes on the canvas so you can watch Load Balancer distribution"
+                      style={{ marginTop: 4 }}
+                    >
+                      <GitFork size={13} />
+                      Split into {Math.min(4, config.instances ?? 2)} Separate Server Nodes
+                    </button>
+                  )}
               </>
             )}
           </div>
