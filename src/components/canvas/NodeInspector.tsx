@@ -33,7 +33,7 @@ function renderConsequenceHint(
   return null;
 }
 
-export function NodeInspector() {
+export function NodeInspector({ maxModule }: { maxModule?: number }) {
   const nodes = useAppStore((s) =>
     s.activeView === 'self-project' ? s.projectNodes : s.nodes
   );
@@ -59,6 +59,12 @@ export function NodeInspector() {
   const categoryColor = def ? CATEGORY_COLOR_MAP[def.category] : 'var(--accent-cyan)';
   const config: NodeConfig = selectedNode.data.config ?? {};
   const metric = lastSimulationResult?.nodeMetrics[selectedNode.id];
+  const allFields = def?.configFields ?? [];
+  const visibleFields =
+    maxModule !== undefined
+      ? allFields.filter((f) => (f.unlockModule ?? 1) <= maxModule)
+      : allFields;
+  const lockedFieldCount = allFields.length - visibleFields.length;
 
   return (
     <aside className="inspector-dock" aria-label="Node inspector">
@@ -202,6 +208,182 @@ export function NodeInspector() {
           </div>
         )}
 
+        {/* Config Fields (immediately accessible without scrolling) */}
+        {def && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 11 }}>
+            <div
+              style={{
+                fontSize: 11.5,
+                fontWeight: 700,
+                color: 'var(--text-secondary)',
+                textTransform: 'uppercase',
+                letterSpacing: '0.04em',
+              }}
+            >
+              Configuration
+            </div>
+
+            {visibleFields.length === 0 ? (
+              <div
+                style={{
+                  padding: '8px 10px',
+                  borderRadius: 'var(--radius-xs)',
+                  background: 'var(--bg-panel)',
+                  border: '1px solid var(--border-subtle)',
+                  fontSize: 11.5,
+                  color: 'var(--text-muted)',
+                }}
+              >
+                No settings to tune yet — default behavior is ready for this module.
+                {lockedFieldCount > 0 && (
+                  <div style={{ marginTop: 4, color: 'var(--text-dim)', fontSize: 11 }}>
+                    {lockedFieldCount} advanced setting{lockedFieldCount > 1 ? 's' : ''} unlock in later modules.
+                  </div>
+                )}
+              </div>
+            ) : (
+              <>
+                {visibleFields.map((field) => {
+                  const rawValue = config[field.key] ?? def.defaultConfig[field.key];
+                  const hint = renderConsequenceHint(field, rawValue);
+
+                  return (
+                    <div
+                      key={String(field.key)}
+                      style={{
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 5,
+                        paddingBottom: 10,
+                        borderBottom: '1px solid var(--border-subtle)',
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                        <label
+                          htmlFor={`cfg-${String(field.key)}`}
+                          style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-primary)' }}
+                        >
+                          {field.label}
+                        </label>
+                        {field.type === 'number' && (
+                          <span
+                            style={{
+                              fontFamily: 'var(--font-mono)',
+                              fontSize: 11.5,
+                              color: 'var(--accent-cyan)',
+                            }}
+                          >
+                            {String(rawValue ?? field.min ?? 0)}
+                            {field.unit ? ` ${field.unit}` : ''}
+                          </span>
+                        )}
+                      </div>
+
+                      <div style={{ fontSize: 11, color: 'var(--text-muted)', lineHeight: 1.4 }}>
+                        {field.description}
+                      </div>
+
+                      {field.type === 'number' && (
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                          {field.min !== undefined && field.max !== undefined && (
+                            <input
+                              type="range"
+                              min={field.min}
+                              max={field.max}
+                              step={field.step ?? 1}
+                              value={Number(rawValue ?? field.min)}
+                              onChange={(e) =>
+                                updateNodeConfig(selectedNode.id, {
+                                  [field.key]: Number(e.target.value),
+                                })
+                              }
+                              style={{ flex: 1, accentColor: 'var(--accent-cyan)' }}
+                            />
+                          )}
+                          <input
+                            id={`cfg-${String(field.key)}`}
+                            type="number"
+                            className="field-input"
+                            min={field.min}
+                            max={field.max}
+                            step={field.step ?? 1}
+                            value={Number(rawValue ?? 0)}
+                            onChange={(e) =>
+                              updateNodeConfig(selectedNode.id, {
+                                [field.key]: Number(e.target.value),
+                              })
+                            }
+                            style={{ width: 82 }}
+                          />
+                        </div>
+                      )}
+
+                      {field.type === 'boolean' && (
+                        <button
+                          id={`cfg-${String(field.key)}`}
+                          type="button"
+                          role="switch"
+                          aria-checked={Boolean(rawValue)}
+                          onClick={() =>
+                            updateNodeConfig(selectedNode.id, {
+                              [field.key]: !Boolean(rawValue),
+                            })
+                          }
+                          className={`btn btn-sm ${rawValue ? 'btn-emerald' : 'btn-secondary'}`}
+                          style={{ alignSelf: 'flex-start' }}
+                        >
+                          {rawValue ? 'Enabled' : 'Disabled'}
+                        </button>
+                      )}
+
+                      {field.type === 'select' && field.options && (
+                        <select
+                          id={`cfg-${String(field.key)}`}
+                          className="field-select"
+                          value={String(rawValue ?? field.options[0]?.value ?? '')}
+                          onChange={(e) =>
+                            updateNodeConfig(selectedNode.id, {
+                              [field.key]: e.target.value,
+                            })
+                          }
+                        >
+                          {field.options.map((opt) => (
+                            <option key={opt.value} value={opt.value}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+
+                      {hint && (
+                        <div
+                          style={{
+                            marginTop: 2,
+                            padding: '5px 8px',
+                            borderRadius: 'var(--radius-xs)',
+                            background: 'var(--accent-cyan-soft)',
+                            border: '1px solid rgba(56, 189, 248, 0.25)',
+                            fontSize: 11,
+                            color: 'var(--text-secondary)',
+                            lineHeight: 1.4,
+                          }}
+                        >
+                          {hint}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+                {lockedFieldCount > 0 && (
+                  <div style={{ fontSize: 11, color: 'var(--text-dim)' }}>
+                    {lockedFieldCount} advanced setting{lockedFieldCount > 1 ? 's' : ''} unlock in later modules.
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        )}
+
         {/* Label Editor */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
           <label
@@ -308,155 +490,6 @@ export function NodeInspector() {
                 ))}
               </div>
             )}
-          </div>
-        )}
-
-        {/* Config Fields */}
-        {def && def.configFields.length > 0 && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 13 }}>
-            <div
-              style={{
-                fontSize: 11.5,
-                fontWeight: 700,
-                color: 'var(--text-secondary)',
-                textTransform: 'uppercase',
-                letterSpacing: '0.04em',
-              }}
-            >
-              Configuration
-            </div>
-
-            {def.configFields.map((field) => {
-              const rawValue = config[field.key] ?? def.defaultConfig[field.key];
-              const hint = renderConsequenceHint(field, rawValue);
-
-              return (
-                <div
-                  key={String(field.key)}
-                  style={{
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: 5,
-                    paddingBottom: 10,
-                    borderBottom: '1px solid var(--border-subtle)',
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                    <label
-                      htmlFor={`cfg-${String(field.key)}`}
-                      style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-primary)' }}
-                    >
-                      {field.label}
-                    </label>
-                    {field.type === 'number' && (
-                      <span
-                        style={{
-                          fontFamily: 'var(--font-mono)',
-                          fontSize: 11.5,
-                          color: 'var(--accent-cyan)',
-                        }}
-                      >
-                        {String(rawValue ?? field.min ?? 0)}
-                        {field.unit ? ` ${field.unit}` : ''}
-                      </span>
-                    )}
-                  </div>
-
-                  <div style={{ fontSize: 11, color: 'var(--text-muted)', lineHeight: 1.4 }}>
-                    {field.description}
-                  </div>
-
-                  {field.type === 'number' && (
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                      {field.min !== undefined && field.max !== undefined && (
-                        <input
-                          type="range"
-                          min={field.min}
-                          max={field.max}
-                          step={field.step ?? 1}
-                          value={Number(rawValue ?? field.min)}
-                          onChange={(e) =>
-                            updateNodeConfig(selectedNode.id, {
-                              [field.key]: Number(e.target.value),
-                            })
-                          }
-                          style={{ flex: 1, accentColor: 'var(--accent-cyan)' }}
-                        />
-                      )}
-                      <input
-                        id={`cfg-${String(field.key)}`}
-                        type="number"
-                        className="field-input"
-                        min={field.min}
-                        max={field.max}
-                        step={field.step ?? 1}
-                        value={Number(rawValue ?? 0)}
-                        onChange={(e) =>
-                          updateNodeConfig(selectedNode.id, {
-                            [field.key]: Number(e.target.value),
-                          })
-                        }
-                        style={{ width: 82 }}
-                      />
-                    </div>
-                  )}
-
-                  {field.type === 'boolean' && (
-                    <button
-                      id={`cfg-${String(field.key)}`}
-                      type="button"
-                      role="switch"
-                      aria-checked={Boolean(rawValue)}
-                      onClick={() =>
-                        updateNodeConfig(selectedNode.id, {
-                          [field.key]: !Boolean(rawValue),
-                        })
-                      }
-                      className={`btn btn-sm ${rawValue ? 'btn-emerald' : 'btn-secondary'}`}
-                      style={{ alignSelf: 'flex-start' }}
-                    >
-                      {rawValue ? 'Enabled' : 'Disabled'}
-                    </button>
-                  )}
-
-                  {field.type === 'select' && field.options && (
-                    <select
-                      id={`cfg-${String(field.key)}`}
-                      className="field-select"
-                      value={String(rawValue ?? field.options[0]?.value ?? '')}
-                      onChange={(e) =>
-                        updateNodeConfig(selectedNode.id, {
-                          [field.key]: e.target.value,
-                        })
-                      }
-                    >
-                      {field.options.map((opt) => (
-                        <option key={opt.value} value={opt.value}>
-                          {opt.label}
-                        </option>
-                      ))}
-                    </select>
-                  )}
-
-                  {hint && (
-                    <div
-                      style={{
-                        marginTop: 2,
-                        padding: '5px 8px',
-                        borderRadius: 'var(--radius-xs)',
-                        background: 'var(--accent-cyan-soft)',
-                        border: '1px solid rgba(56, 189, 248, 0.25)',
-                        fontSize: 11,
-                        color: 'var(--text-secondary)',
-                        lineHeight: 1.4,
-                      }}
-                    >
-                      {hint}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
           </div>
         )}
 

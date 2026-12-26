@@ -11,6 +11,7 @@ import {
 interface ComponentPaletteProps {
   onAddComponent: (type: ComponentType) => void;
   recommendedTypes?: ComponentType[];
+  strictFocus?: boolean;
 }
 
 const CATEGORIES: Array<{ id: 'all' | ComponentCategory; label: string }> = [
@@ -23,7 +24,11 @@ const CATEGORIES: Array<{ id: 'all' | ComponentCategory; label: string }> = [
   { id: 'resilience', label: CATEGORY_META?.resilience?.label ?? 'Resilience' },
 ];
 
-export function ComponentPalette({ onAddComponent, recommendedTypes }: ComponentPaletteProps) {
+export function ComponentPalette({
+  onAddComponent,
+  recommendedTypes,
+  strictFocus,
+}: ComponentPaletteProps) {
   const [query, setQuery] = useState('');
   const [activeCategory, setActiveCategory] = useState<'all' | ComponentCategory>('all');
   const [expandedType, setExpandedType] = useState<ComponentType | null>(null);
@@ -87,14 +92,16 @@ export function ComponentPalette({ onAddComponent, recommendedTypes }: Component
               letterSpacing: '-0.01em',
             }}
           >
-            Components
+            {hasRecommended && !showAllTools ? 'Lesson Tools' : 'Components'}
           </span>
-          <span className="pill" style={{ fontSize: 10 }}>
-            {filtered.length}/{COMPONENT_LIST.length}
-          </span>
+          {(!hasRecommended || showAllTools) && (
+            <span className="pill" style={{ fontSize: 10 }}>
+              {filtered.length}/{COMPONENT_LIST.length}
+            </span>
+          )}
         </div>
 
-        {hasRecommended && (
+        {hasRecommended && !strictFocus && (
           <div
             style={{
               display: 'grid',
@@ -382,6 +389,38 @@ export function ComponentPalette({ onAddComponent, recommendedTypes }: Component
             </div>
           );
         })}
+        {hasRecommended && strictFocus && !showAllTools && (
+          <button
+            type="button"
+            onClick={() => setShowAllTools(true)}
+            style={{
+              marginTop: 4,
+              padding: '6px 8px',
+              fontSize: 11,
+              color: 'var(--text-dim)',
+              textAlign: 'center',
+              borderRadius: 'var(--radius-xs)',
+            }}
+          >
+            Need extra tools? Show all {COMPONENT_LIST.length}
+          </button>
+        )}
+        {hasRecommended && strictFocus && showAllTools && (
+          <button
+            type="button"
+            onClick={() => setShowAllTools(false)}
+            style={{
+              marginTop: 4,
+              padding: '6px 8px',
+              fontSize: 11,
+              color: 'var(--accent-cyan)',
+              textAlign: 'center',
+              borderRadius: 'var(--radius-xs)',
+            }}
+          >
+            Back to Lesson Tools ({recommendedTypes!.length})
+          </button>
+        )}
       </div>
     </aside>
   );

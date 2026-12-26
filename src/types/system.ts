@@ -90,6 +90,7 @@ export interface ConfigOptionDef {
   options?: ConfigOptionChoice[];
   description: string;
   consequenceHints?: Record<string, string>;
+  unlockModule?: number;
 }
 
 export interface ComponentDefinition {

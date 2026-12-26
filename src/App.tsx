@@ -5,12 +5,14 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  ClipboardList,
   Compass,
   Database,
   Flame,
   FlaskConical,
   Gauge,
   Lightbulb,
+  RotateCcw,
   Server,
   Sliders,
   Sparkles,
@@ -45,6 +47,8 @@ function ChallengeWorkspace() {
   const openLesson = useAppStore((s) => s.openLesson);
   const setActiveScenario = useAppStore((s) => s.setActiveScenario);
   const runCurrentSimulation = useAppStore((s) => s.runCurrentSimulation);
+  const lastSimulationResult = useAppStore((s) => s.lastSimulationResult);
+  const setShowPostMortem = useAppStore((s) => s.setShowPostMortem);
 
   const [revealedHintCount, setRevealedHintCount] = useState(0);
   const [showBriefPopover, setShowBriefPopover] = useState(false);
@@ -167,6 +171,49 @@ function ChallengeWorkspace() {
             Test All
           </button>
 
+          {lastSimulationResult && (
+            <>
+              <span
+                className={`grade-badge grade-${lastSimulationResult.grade}`}
+                style={{ width: 24, height: 24, fontSize: 12 }}
+              >
+                {lastSimulationResult.grade}
+              </span>
+              <span
+                className="pill mono"
+                style={{
+                  color:
+                    lastSimulationResult.p99Ms <= challenge.profile.targetP99Ms
+                      ? 'var(--accent-emerald)'
+                      : 'var(--accent-amber)',
+                }}
+              >
+                {Math.round(lastSimulationResult.p99Ms)}/{challenge.profile.targetP99Ms}ms
+              </span>
+              <span
+                className="pill mono"
+                style={{
+                  color:
+                    lastSimulationResult.monthlyCost <= challenge.profile.budgetMonthly
+                      ? 'var(--text-primary)'
+                      : 'var(--accent-amber)',
+                }}
+              >
+                ${Math.round(lastSimulationResult.monthlyCost)}/${challenge.profile.budgetMonthly}
+              </span>
+            </>
+          )}
+
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={() => setShowPostMortem(true)}
+            disabled={!lastSimulationResult}
+          >
+            <ClipboardList size={13} />
+            Why?
+          </button>
+
           {!isCompleted ? (
             <button
               type="button"
@@ -196,6 +243,17 @@ function ChallengeWorkspace() {
             <Compass size={13} />
             Brief &amp; Hints
             {showBriefPopover ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+          </button>
+
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            onClick={() => launchChallenge(challenge.id)}
+            title="Reset to starter graph"
+            aria-label="Reset starter graph"
+            style={{ padding: '5px 7px' }}
+          >
+            <RotateCcw size={13} />
           </button>
         </div>
       </div>
@@ -387,6 +445,9 @@ function ChallengeWorkspace() {
         profile={challenge.profile}
         allowedScenarios={challenge.requiredScenarios}
         recommendedComponents={challenge.recommendedComponents}
+        maxModule={challenge.moduleId}
+        strictFocus
+        hideToolbar
         onResetStarter={() => launchChallenge(challenge.id)}
         title={challenge.title}
       />

@@ -12,6 +12,7 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
+import { COMPONENT_CATALOG } from '../../data/components';
 import { SCENARIOS } from '../../engine/scenarios';
 import { useAppStore } from '../../store/useAppStore';
 import type { ConsequenceFinding, CounterfactualSuggestion } from '../../types/system';
@@ -23,6 +24,11 @@ export const PostMortemDrawer: React.FC = () => {
   const setShowPostMortem = useAppStore((s) => s.setShowPostMortem);
   const result = useAppStore((s) => s.lastSimulationResult);
   const applyCounterfactualAction = useAppStore((s) => s.applyCounterfactualAction);
+  const activeView = useAppStore((s) => s.activeView);
+  const activeModuleId = useAppStore((s) => s.activeModuleId);
+  const nodes = useAppStore((s) =>
+    s.activeView === 'self-project' ? s.projectNodes : s.nodes
+  );
 
   const [activeTab, setActiveTab] = useState<DrawerTab>('sla');
   const [appliedIds, setAppliedIds] = useState<Record<string, boolean>>({});
@@ -30,6 +36,30 @@ export const PostMortemDrawer: React.FC = () => {
   if (!showPostMortem || !result) return null;
 
   const scenario = SCENARIOS[result.scenarioId];
+
+  const visibleCounterfactuals =
+    activeView === 'challenge'
+      ? result.counterfactuals.filter((cf) => {
+          const act = cf.suggestedAction;
+          if (act.type === 'add-node' && act.componentType) {
+            const def = COMPONENT_CATALOG[act.componentType];
+            if (def && def.unlockModule > activeModuleId) return false;
+          }
+          if (act.type === 'update-config' && act.targetNodeId && act.configPatch) {
+            const targetNode = nodes.find((n) => n.id === act.targetNodeId);
+            const def = targetNode ? COMPONENT_CATALOG[targetNode.data.componentType] : null;
+            if (def) {
+              for (const key of Object.keys(act.configPatch)) {
+                const field = def.configFields.find((f) => f.key === key);
+                if (field && (field.unlockModule ?? 1) > activeModuleId) {
+                  return false;
+                }
+              }
+            }
+          }
+          return true;
+        })
+      : result.counterfactuals;
 
   const handleApplyCounterfactual = (cf: CounterfactualSuggestion) => {
     applyCounterfactualAction(cf.suggestedAction);
@@ -195,7 +225,7 @@ export const PostMortemDrawer: React.FC = () => {
             onClick={() => setActiveTab('counterfactuals')}
           >
             <Sparkles size={14} />
-            3. Better Choices ({result.counterfactuals.length})
+            3. Better Choices ({visibleCounterfactuals.length})
           </button>
         </div>
 
@@ -403,7 +433,7 @@ export const PostMortemDrawer: React.FC = () => {
 
           {activeTab === 'counterfactuals' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-              {result.counterfactuals.length === 0 ? (
+              {visibleCounterfactuals.length === 0 ? (
                 <div className="card-elevated" style={{ textAlign: 'center', padding: 24 }}>
                   <CheckCircle2
                     size={24}
@@ -411,11 +441,11 @@ export const PostMortemDrawer: React.FC = () => {
                   />
                   <div style={{ fontWeight: 600 }}>Solid Architecture!</div>
                   <p style={{ color: 'var(--text-muted)', fontSize: 13, marginTop: 4 }}>
-                    No critical counterfactual improvements triggered for this scenario.
+                    No additional counterfactual improvements needed for this module&apos;s tools.
                   </p>
                 </div>
               ) : (
-                result.counterfactuals.map((cf) => {
+                visibleCounterfactuals.map((cf) => {
                   const isApplied = Boolean(appliedIds[cf.id]);
                   return (
                     <article

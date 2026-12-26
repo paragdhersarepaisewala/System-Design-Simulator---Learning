@@ -44,6 +44,9 @@ export interface GraphWorkbenchProps {
   profile: TrafficProfile;
   allowedScenarios?: ScenarioId[];
   recommendedComponents?: ComponentType[];
+  maxModule?: number;
+  strictFocus?: boolean;
+  hideToolbar?: boolean;
   onResetStarter?: () => void;
   title?: string;
 }
@@ -61,6 +64,9 @@ function WorkbenchInner({
   profile,
   allowedScenarios,
   recommendedComponents,
+  maxModule,
+  strictFocus,
+  hideToolbar,
   onResetStarter,
 }: GraphWorkbenchProps) {
   const reactFlowWrapper = useRef<HTMLDivElement | null>(null);
@@ -212,6 +218,7 @@ function WorkbenchInner({
   return (
     <div className="workbench-shell">
       {/* Unified Compact Toolbar + Inline Telemetry */}
+      {!hideToolbar && (
       <div
         className="workbench-toolbar"
         style={{ padding: '6px 14px', gap: 10, minHeight: 44 }}
@@ -331,12 +338,14 @@ function WorkbenchInner({
           </button>
         </div>
       </div>
+      )}
 
       {/* Main Body */}
       <div className="workbench-body">
         <ComponentPalette
           onAddComponent={handleClickAdd}
           recommendedTypes={recommendedComponents}
+          strictFocus={strictFocus}
         />
 
         <div className="canvas-stage">
@@ -424,7 +433,7 @@ function WorkbenchInner({
           </div>
         </div>
 
-        <NodeInspector />
+        <NodeInspector maxModule={maxModule} />
       </div>
     </div>
   );

@@ -187,6 +187,7 @@ export const CURRICULUM_MODULES: CurriculumModule[] = [
               'Requests Per Second (RPS): How many clicks or page loads arrive every single second. Think of it as customers walking through your shop door per second.',
               'Wait Time (Latency): How many milliseconds (thousandths of a second) a visitor waits for an answer. 200ms feels instant; 3,000ms (3 seconds) feels broken.',
               'P99 Wait Time: Instead of only checking the "average" wait time, we check the slowest 1 out of 100 visitors (P99). If 99 people are happy but 1 person waits 10 seconds, that person leaves angry!',
+              'Right-Sizing Tiers (Small / Medium / Large): Both App Servers and SQL Databases come in Small, Medium, and Large sizes. Pick Small or Medium when traffic is modest so you don’t blow your monthly budget.',
             ],
             analogy: {
               title: 'The Coffee Shop Line',
@@ -462,6 +463,7 @@ export const CURRICULUM_MODULES: CurriculumModule[] = [
             bullets: [
               'Round Robin: Sends visitor 1 to Server A, visitor 2 to Server B, visitor 3 to Server C, and repeats.',
               'Least Connections: Checks which server is currently juggling the fewest visitors and sends the next person there.',
+              'IP Hash: Pins each visitor’s IP address to one specific server. Useful if an app isn’t stateless yet, but it can overload one server if thousands of users share one office or mobile network.',
               'Auto-Scaling: Automatically turns on extra servers when traffic spikes, and turns them off at night to save money.',
             ],
             analogy: {
@@ -569,7 +571,7 @@ export const CURRICULUM_MODULES: CurriculumModule[] = [
         'Re-run all required scenarios to confirm every SLA check passes.',
       ],
       profile: {
-        baseRps: 450,
+        baseRps: 380,
         readRatio: 0.8,
         staticRatio: 0.25,
         avgPayloadKb: 12,
@@ -577,7 +579,7 @@ export const CURRICULUM_MODULES: CurriculumModule[] = [
         realTimeRequired: false,
         globalUsers: false,
         budgetMonthly: 820,
-        targetP99Ms: 200,
+        targetP99Ms: 220,
         targetAvailability: 0.99,
         targetErrorRate: 0.01,
       },
@@ -592,7 +594,7 @@ export const CURRICULUM_MODULES: CurriculumModule[] = [
         }),
         node('m2-db', 'sql-db', 'SQL Database', 800, 200, {
           tier: 'large',
-          replicationMode: 'sync',
+          replicationMode: 'none',
         }),
       ],
       starterEdges: [
@@ -601,7 +603,7 @@ export const CURRICULUM_MODULES: CurriculumModule[] = [
         edge('m2-e3', 'm2-app', 'm2-db', 'tcp'),
       ],
       hints: [
-        'Symptom: During "Viral Spike" (3,600 RPS), the single App Server hits 100% capacity and drops requests.',
+        'Symptom: During "Viral Spike" (3,040 RPS), the single App Server hits 100% capacity and drops requests.',
         'Concept: Horizontal scaling with multiple stateless servers behind a Load Balancer (plus Auto-Scaling) handles spikes without a single point of failure.',
         'Trade-off: Right-sizing from 1 "large" server ($264) to 2 "medium" auto-scaling servers ($240) + a Load Balancer ($45) gives way more burst capacity for almost the same cost.',
       ],
@@ -639,7 +641,8 @@ export const CURRICULUM_MODULES: CurriculumModule[] = [
             bullets: [
               'Cache Hit: The Server checks the Cache first, finds the answer immediately, and replies in ~2 milliseconds. The Database isn’t bothered at all!',
               'Cache Miss: The answer isn’t in the Cache yet. The Server asks the Database, sends the answer to the user, and saves a copy in the Cache for the next visitor.',
-              'Eviction (LRU): Memory is smaller than a hard drive, so when the Cache fills up, it automatically throws out the oldest/least-used items ("Least Recently Used") to make room.',
+              'Eviction Policies (LRU, LFU, TTL-Only): Memory is smaller than a hard drive, so when the Cache fills up, it evicts old items—either Least Recently Used (LRU), Least Frequently Used (LFU), or strictly when their TTL timer expires.',
+              'In-Process Local Cache: For tiny, rarely changing settings (like feature flags), an App Server can also keep a Local Cache inside its own RAM (~0.5ms), though servers won’t share updates until the local TTL expires.',
             ],
             analogy: {
               title: 'The Sticky Note on Your Desk',
@@ -738,8 +741,8 @@ export const CURRICULUM_MODULES: CurriculumModule[] = [
             body: 'Once you add a Cache, three sneaky problems can show up if you aren’t careful:',
             bullets: [
               '1. Stale Data (Old Sticky Notes): If a seller changes a product price in the Database, the Cache might still show the old price until its timer (TTL = Time To Live) runs out.',
-              '2. Write-Back Risk: Some caches let you save new data ONLY to the cache first and promise to copy it to the Database later ("write-back"). If the cache crashes before copying, that new data is lost forever! Beginners should stick to "cache-aside" for safety.',
-              '3. Cache Stampede: If a super popular item’s timer expires at 12:00 PM, 1,000 users might miss the cache at the exact same moment and all stampede the Database together. Turning ON "Stampede Protection" lets only 1 request fetch from the Database while the others wait a tiny moment and share the result.',
+              '2. Caching Strategies (Cache-Aside, Read-Through, Write-Through vs. Write-Back): In Cache-Aside (or Read-Through), reads check Redis first and writes go safely to the Database. Write-Through updates both together. Write-Back saves ONLY to Redis first and flushes later—if Redis crashes before flushing, that new data is lost forever!',
+              '3. Cache Stampede & Single-Node Risk: If a popular item’s TTL expires at 12:00 PM, 1,000 users can miss at once and slam the Database—unless Stampede Protection (single-flight locking) is enabled. Also run 2+ Redis nodes so one node crash doesn’t wipe your entire cache.',
             ],
             callout: {
               type: 'warning',
@@ -882,7 +885,7 @@ export const CURRICULUM_MODULES: CurriculumModule[] = [
         }),
         node('m3-db', 'sql-db', 'SQL Database', 950, 290, {
           tier: 'medium',
-          replicationMode: 'sync',
+          replicationMode: 'none',
         }),
       ],
       starterEdges: [
@@ -938,7 +941,8 @@ export const CURRICULUM_MODULES: CurriculumModule[] = [
             heading: 'A Polite Bouncer at the Front Door',
             body: 'A Rate Limiter counts how many requests each visitor (or IP address) sends. If someone sends 500 requests in 1 second, it is almost certainly a bot—so the Rate Limiter politely blocks the extra requests ("Too Many Requests") before they waste your App Server or Database power.',
             bullets: [
-              'Fixed Window: Resets the counter every minute (e.g., max 60 clicks per minute). Simple, though a clever bot could send 60 clicks at 12:00:59 and 60 more at 12:01:01.',
+              'Fixed Window: Resets the counter every minute (e.g., max 60 clicks per minute). Simple, though a clever bot could send 60 clicks at 12:00:59 and 60 more at 12:01:01 (a 2x boundary spike).',
+              'Sliding Window: Tracks a rolling time window so bots cannot exploit clock resets with a double burst.',
               'Token Bucket: Gives each user a bucket of tokens that refills steadily (e.g., 1 token per second). Allows a small normal burst of clicks while blocking nonstop floods.',
             ],
             analogy: {
@@ -1039,7 +1043,8 @@ export const CURRICULUM_MODULES: CurriculumModule[] = [
             bullets: [
               'Checks IDs (Authentication): Verifies the user is logged in before letting them reach private servers.',
               'Routes to the Right Team: Sends `/orders` requests to your Order servers and `/search` requests to Search.',
-              'Enforces Safety Rules: Works hand-in-hand with Rate Limiting and blocks malformed requests.',
+              'Enforces Safety Rules: Works hand-in-hand with Rate Limiting (with its own Gateway Throttle Limit) and blocks malformed requests.',
+              'L4 (TCP) vs. L7 (HTTP/gRPC) Load Balancing: An L4 Load Balancer forwards raw TCP packets super fast without reading URLs. An L7 Load Balancer (and API Gateway) understands HTTP URLs, headers, and HTTPS, letting you route `/api` differently from `/images`.',
             ],
             analogy: {
               title: 'A Hotel Front Desk',
@@ -1175,7 +1180,7 @@ export const CURRICULUM_MODULES: CurriculumModule[] = [
         }),
         node('m4-db', 'sql-db', 'SQL Database', 990, 290, {
           tier: 'medium',
-          replicationMode: 'sync',
+          replicationMode: 'none',
         }),
       ],
       starterEdges: [
@@ -1235,6 +1240,7 @@ export const CURRICULUM_MODULES: CurriculumModule[] = [
               'SQL Database (Strict Bank Ledger): Organizes data into neat tables with strict rules. Guarantees "all-or-nothing" transactions (ACID)—if you transfer $50 from Alice to Bob, it never takes $50 from Alice without giving $50 to Bob.',
               'NoSQL Database (Flexible Sticky Notes): Stores flexible documents without rigid tables. Built to scale across many machines easily for massive feeds, user activity logs, or shopping carts.',
               'Object Storage (File Warehouse): Built for big files like photos, PDFs, and videos—never stuff giant video files inside SQL!',
+              'Full-Text Search Index: A specialized search engine (like Elasticsearch) for typo-tolerant product search, autocomplete, and filters without slowing down SQL.',
             ],
             analogy: {
               title: 'A Bank Ledger vs. A Bulletin Board of Index Cards',
@@ -1334,6 +1340,7 @@ export const CURRICULUM_MODULES: CurriculumModule[] = [
             bullets: [
               'Asynchronous Copying ("Copy it in a moment"): The Primary saves your write and replies "Done!" right away, then copies it to the Replica a split-second later. Very fast, but if the Primary explodes during that split-second, that tiny recent write is lost.',
               'Synchronous Copying ("Wait until the copy is safe"): The Primary waits until the Replica confirms "Got it!" before replying "Done!" to the user. Zero data loss, even if the Primary crashes—at the cost of a few extra milliseconds per write.',
+              'NoSQL Consistency Levels (Eventual, Quorum, Strong): NoSQL clusters let you tune the same trade-off—Eventual is fastest (reads may briefly see old data), Quorum waits for a majority of nodes to agree, and Strong guarantees the freshest read at higher latency.',
             ],
             analogy: {
               title: 'Live Backup Copiers',
@@ -1528,6 +1535,7 @@ export const CURRICULUM_MODULES: CurriculumModule[] = [
             bullets: [
               'Synchronous (Do it right now): The customer waits at the counter until every single step finishes.',
               'Asynchronous (Message Queue): The App Server saves the order, drops a "Send Email & Ship" ticket into a Message Queue, and immediately tells the customer "Order Confirmed!"',
+              'Event Streams & CDC Outbox: For massive analytics or multiple services reacting to the same event, an Event Stream (split into parallel Partitions) lets teams replay history. A CDC / Transactional Outbox reliably streams database changes without dual-write bugs.',
             ],
             analogy: {
               title: 'The Diner Order Ticket Rail',
@@ -1816,8 +1824,8 @@ export const CURRICULUM_MODULES: CurriculumModule[] = [
             heading: 'What Is Sharding?',
             body: 'A single Database computer can only hold and write so much data. Sharding splits your data into smaller chunks ("shards") stored on separate Database machines—for example, 4 shards each holding 25% of your users.',
             bullets: [
-              'Consistent Hashing (Smart Splitting): Uses a math formula on the user ID to spread users evenly across all 4 shards.',
-              'Hot-Spots (The Celebrity Problem): If you split by "first letter" or "today’s date," one shard can get 85% of all traffic while the other shards sit idle! Putting a Redis Cache in front of popular items and using Consistent Hashing prevents hot-spots.',
+              'Consistent Hashing (Smart Splitting): Uses a math formula on the user ID to spread users evenly across all shards and makes resizing easier than Modulo Hash.',
+              'Hot-Spots (The Celebrity Problem): If you split by "Range" or "Timestamp" (today’s date), one shard can get 85% of all traffic while the other shards sit idle! Putting a Redis Cache in front of popular items and using Consistent Hashing prevents hot-spots.',
             ],
             analogy: {
               title: 'A 4-Volume Encyclopedia',
@@ -1913,7 +1921,7 @@ export const CURRICULUM_MODULES: CurriculumModule[] = [
         sections: [
           {
             heading: 'The Circuit Breaker Pattern',
-            body: 'Suppose your App Server calls a partner Microservice on every request. One day, that partner freezes and takes 10 seconds to reply. If your App Servers keep waiting 10 seconds for every user, all your servers run out of workers and your whole website crashes! A Circuit Breaker watches for failures and flips "open" immediately—skipping the broken partner and returning a safe fallback (like a cached answer) until the partner recovers.',
+            body: 'Suppose your App Server calls a partner Microservice on every request. One day, that partner freezes and takes 10 seconds to reply. If your App Servers keep waiting 10 seconds for every user, all your servers run out of workers and your whole website crashes! A Circuit Breaker watches for failures (using an Error Threshold %) and flips "open" immediately—skipping the broken partner and returning a fallback (Cached Fallback, Degraded Response, or Fail Fast) until the partner recovers.',
             analogy: {
               title: 'Your House’s Electrical Breaker Box',
               text: 'If a broken toaster shorts out, the breaker switch flips off in a split second. You lose power to that one kitchen outlet, NOT the whole house—and your house doesn’t catch fire!',
@@ -2029,7 +2037,7 @@ export const CURRICULUM_MODULES: CurriculumModule[] = [
         globalUsers: false,
         budgetMonthly: 4800,
         targetP99Ms: 180,
-        targetAvailability: 0.99,
+        targetAvailability: 0.98,
         targetErrorRate: 0.02,
       },
       requiredScenarios: ['normal', 'hot-shard', 'downstream-hang'],
@@ -2104,7 +2112,7 @@ export const CURRICULUM_MODULES: CurriculumModule[] = [
         sections: [
           {
             heading: 'Don’t Put All Your Eggs in One City',
-            body: 'Running your app in just one cloud region (like Virginia) is risky if you have users around the world: people in Tokyo wait longer, and a regional blackout takes everyone offline. A Multi-Region setup runs full copies of your app in two or more faraway regions (like US + Europe), paired with Latency DNS that automatically sends each user to the closest healthy region.',
+            body: 'Running your app in just one cloud region (like Virginia) is risky if you have users around the world: people in Tokyo wait longer, and a regional blackout takes everyone offline. A Multi-Region setup runs full copies of your app in two or more faraway regions (like US + Europe), paired with DNS Routing (Latency-Based for speed or Active Failover for health checks, unlike Simple single-IP DNS).',
             bullets: [
               'Active-Passive: Region A handles all users; Region B stays on standby and takes over if Region A goes dark.',
               'Active-Active: Both Region A and Region B serve users at the same time—fastest for global visitors and instant failover if one region fails.',
@@ -2216,7 +2224,7 @@ export const CURRICULUM_MODULES: CurriculumModule[] = [
               '1. What are the 2–3 main things users do? (Example: upload photos, scroll feed, like posts.)',
               '2. How fast and accurate must it be? (Is this a bank ledger that needs strict SQL, or a social feed where a 1-second delay is fine?)',
               '3. Roughly how busy is it? (Easy napkin math: Daily clicks ÷ 100,000 = clicks per second. Example: 10 million clicks a day ÷ 100,000 = ~100 clicks per second on average!)',
-              '4. What could break first, and how do we protect it? (Add Load Balancers for spikes, Redis Cache for hot reads, Rate Limiters for bots, Queues for slow jobs, Circuit Breakers for partner hangs, and Multi-Region for blackouts.)',
+              '4. What could break first, and how do we protect it? (Add Load Balancers for spikes, Redis Cache for hot reads, Rate Limiters for bots, Queues for slow jobs, Circuit Breakers for partner hangs, WebSocket Gateways for live two-way chat, and Multi-Region for blackouts.)',
             ],
             analogy: {
               title: 'Building a House vs. A Skyscraper',
